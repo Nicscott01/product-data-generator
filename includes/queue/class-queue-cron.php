@@ -136,6 +136,27 @@ class Queue_Cron {
 
         update_post_meta( $queue_id, '_pdg_cron_last_run', current_time( 'timestamp' ) );
 
+        if ( $queue->post_status === 'pdg_processing' ) {
+            Queue_Processor::reconcile_queue( $queue_id );
+            $queue = get_post( $queue_id );
+
+            if ( $queue && $queue->post_status === 'pdg_processing' ) {
+                update_post_meta(
+                    $queue_id,
+                    '_pdg_cron_last_result',
+                    __( 'Scheduled queue is still processing.', 'product-data-generator' )
+                );
+            } else {
+                update_post_meta(
+                    $queue_id,
+                    '_pdg_cron_last_result',
+                    __( 'Scheduled queue processing was reconciled.', 'product-data-generator' )
+                );
+            }
+
+            return;
+        }
+
         $result = Queue_Processor::start_queue( $queue_id );
 
         if ( is_wp_error( $result ) ) {

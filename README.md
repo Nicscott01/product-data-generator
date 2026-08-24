@@ -347,7 +347,15 @@ GNU General Public License for more details.
 
 ## Changelog
 
-### 0.0.6 (Current)
+### 0.0.8
+- Reconcile queue progress only after all Action Scheduler workers have settled, preventing a lost concurrent progress update from leaving a queue permanently marked as processing.
+- Recover scheduled queues that have no worker actions left by rebuilding their result counts and recording any missing worker result as a failure.
+- Mark queues with failed items as failed rather than completed, so recurring queues can recover cleanly on their next scheduled run.
+
+### 0.0.7
+- Prefer a stable AI model for generation.
+
+### 0.0.6
 - Serialize per-product queue pre-tasks so AI generation waits for product data fetching to finish.
 - Reschedule template jobs that encounter an in-progress pre-task for the same product.
 

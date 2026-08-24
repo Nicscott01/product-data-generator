@@ -18,6 +18,8 @@ class Queue_Processor {
 
     const HOOK_PROCESS_BATCH = 'pdg_process_queue_batch';
     const HOOK_PROCESS_PRODUCT = 'pdg_process_queue_product';
+    const HOOK_RECONCILE_QUEUE = 'pdg_reconcile_queue';
+    const RECONCILIATION_DELAY = 10;
     
     /**
      * Initialize the processor
@@ -26,6 +28,7 @@ class Queue_Processor {
         // Register Action Scheduler hooks
         add_action( self::HOOK_PROCESS_BATCH, [ __CLASS__, 'process_batch' ], 10, 1 );
         add_action( self::HOOK_PROCESS_PRODUCT, [ __CLASS__, 'process_product' ], 10, 3 );
+        add_action( self::HOOK_RECONCILE_QUEUE, [ __CLASS__, 'reconcile_queue' ], 10, 1 );
     }
 
     /**
@@ -263,6 +266,14 @@ class Queue_Processor {
         update_post_meta( $queue_id, '_pdg_run_token', $run_token );
         update_post_meta( $queue_id, '_pdg_results', [] );
 
+        if ( function_exists( 'as_unschedule_all_actions' ) ) {
+            as_unschedule_all_actions(
+                self::HOOK_RECONCILE_QUEUE,
+                [ $queue_id ],
+                self::get_queue_group( $queue_id )
+            );
+        }
+
         // Update queue status
         wp_update_post( [
             'ID'          => $queue_id,
@@ -297,6 +308,7 @@ class Queue_Processor {
         // Cancel all pending actions for this queue
         as_unschedule_all_actions( self::HOOK_PROCESS_BATCH, [ $queue_id ] );
         as_unschedule_all_actions( self::HOOK_PROCESS_PRODUCT, null, 'pdg_queue_' . $queue_id );
+        as_unschedule_all_actions( self::HOOK_RECONCILE_QUEUE, [ $queue_id ], self::get_queue_group( $queue_id ) );
 
         // Update status
         wp_update_post( [
@@ -347,12 +359,11 @@ class Queue_Processor {
         }
 
         $work_items = get_post_meta( $queue_id, '_pdg_work_items', true );
-        $progress = get_post_meta( $queue_id, '_pdg_progress', true );
         $batch_size = get_post_meta( $queue_id, '_pdg_batch_size', true );
         $template_config = get_post_meta( $queue_id, '_pdg_template_config', true );
 
         if ( ! is_array( $work_items ) || empty( $work_items ) ) {
-            self::complete_queue( $queue_id );
+            self::schedule_queue_reconciliation( $queue_id );
             return;
         }
 
@@ -385,6 +396,14 @@ class Queue_Processor {
         // Schedule next batch if there's more work
         if ( ! empty( $remaining ) ) {
             self::schedule_next_batch( $queue_id );
+        } else {
+            /*
+             * The final batch has been dispatched, but its individual product
+             * actions may still be pending or in progress. Reconcile after
+             * they finish instead of relying on concurrent workers to update
+             * the same progress meta record without losing an increment.
+             */
+            self::schedule_queue_reconciliation( $queue_id, count( $batch ) + self::RECONCILIATION_DELAY );
         }
     }
 
@@ -640,20 +659,10 @@ class Queue_Processor {
 
         update_post_meta( $queue_id, '_pdg_results', $results );
 
-        // Update progress
-        $progress = get_post_meta( $queue_id, '_pdg_progress', true );
-        
-        // Update the processed counters for queue completion.
-        if ( ! $skipped ) {
-            if ( $success ) {
-                $progress['completed'] = isset( $progress['completed'] ) ? $progress['completed'] + 1 : 1;
-            } else {
-                $progress['failed'] = isset( $progress['failed'] ) ? $progress['failed'] + 1 : 1;
-            }
-        } else {
-            $progress['skipped'] = isset( $progress['skipped'] ) ? $progress['skipped'] + 1 : 1;
-        }
-
+        // Rebuild counters from the result map so duplicate callbacks do not
+        // inflate progress. Final completion is handled by the reconciliation
+        // action after all worker actions have settled.
+        $progress = self::build_progress_from_results( $queue_id, $results );
         update_post_meta( $queue_id, '_pdg_progress', $progress );
 
         self::record_product_result( $queue_id, $product_id, $template_id, $success, $skipped, $message );
@@ -662,14 +671,257 @@ class Queue_Processor {
             self::log_failure_to_debug_log( $queue_id, $product_id, $template_id, $message );
         }
 
-        // Check if complete.
-        $total_processed = $progress['completed'] + $progress['failed'] + $progress['skipped'];
-        
-        if ( $total_processed >= $progress['total'] ) {
-            self::complete_queue( $queue_id );
+        do_action( 'product_data_generator_item_processed', $queue_id, $product_id, $template_id, $success, $message );
+    }
+
+    /**
+     * Reconcile a processing queue after its product actions have settled.
+     *
+     * Action Scheduler workers can finish concurrently. Queue progress and
+     * product states are stored as single meta values, so a lost write must
+     * never leave the queue locked in the processing state forever.
+     *
+     * @param int $queue_id Queue post ID.
+     */
+    public static function reconcile_queue( $queue_id ) {
+        $queue = get_post( $queue_id );
+
+        if ( ! $queue || $queue->post_status !== 'pdg_processing' ) {
+            return;
         }
 
-        do_action( 'product_data_generator_item_processed', $queue_id, $product_id, $template_id, $success, $message );
+        $work_items = get_post_meta( $queue_id, '_pdg_work_items', true );
+
+        if ( is_array( $work_items ) && ! empty( $work_items ) ) {
+            if ( ! self::has_scheduled_queue_action( self::HOOK_PROCESS_BATCH, $queue_id ) ) {
+                self::schedule_next_batch( $queue_id );
+            }
+
+            return;
+        }
+
+        if ( self::has_scheduled_queue_action( self::HOOK_PROCESS_BATCH, $queue_id )
+            || self::has_scheduled_queue_action( self::HOOK_PROCESS_PRODUCT, $queue_id ) ) {
+            self::reschedule_queue_reconciliation( $queue_id );
+            return;
+        }
+
+        self::reconcile_queue_results( $queue_id );
+        self::complete_queue( $queue_id );
+    }
+
+    /**
+     * Schedule one reconciliation action for a queue.
+     *
+     * @param int $queue_id Queue post ID.
+     * @param int $delay    Seconds to wait before reconciling.
+     */
+    private static function schedule_queue_reconciliation( $queue_id, $delay = self::RECONCILIATION_DELAY ) {
+        if ( ! function_exists( 'as_schedule_single_action' ) ) {
+            return;
+        }
+
+        if ( self::has_scheduled_queue_action( self::HOOK_RECONCILE_QUEUE, $queue_id ) ) {
+            return;
+        }
+
+        as_schedule_single_action(
+            time() + max( 1, (int) $delay ),
+            self::HOOK_RECONCILE_QUEUE,
+            [ $queue_id ],
+            self::get_queue_group( $queue_id ),
+            true
+        );
+    }
+
+    /**
+     * Schedule a follow-up reconciliation from a running reconciliation
+     * action. The current action counts as in progress, so it cannot use the
+     * normal duplicate guard above.
+     *
+     * @param int $queue_id Queue post ID.
+     */
+    private static function reschedule_queue_reconciliation( $queue_id ) {
+        if ( ! function_exists( 'as_schedule_single_action' ) ) {
+            return;
+        }
+
+        as_schedule_single_action(
+            time() + self::RECONCILIATION_DELAY,
+            self::HOOK_RECONCILE_QUEUE,
+            [ $queue_id ],
+            self::get_queue_group( $queue_id )
+        );
+    }
+
+    /**
+     * Check for a pending or in-progress Action Scheduler action for a queue.
+     *
+     * @param string $hook     Action Scheduler hook.
+     * @param int    $queue_id Queue post ID.
+     * @return bool
+     */
+    private static function has_scheduled_queue_action( $hook, $queue_id ) {
+        if ( ! function_exists( 'as_has_scheduled_action' ) ) {
+            return false;
+        }
+
+        return as_has_scheduled_action(
+            $hook,
+            null,
+            self::get_queue_group( $queue_id )
+        );
+    }
+
+    /**
+     * Rebuild queue results, per-product state, and progress after workers
+     * have stopped. Missing worker results are recorded as failures so a
+     * queue can be retried instead of remaining locked indefinitely.
+     *
+     * @param int $queue_id Queue post ID.
+     */
+    private static function reconcile_queue_results( $queue_id ) {
+        $results = get_post_meta( $queue_id, '_pdg_results', true );
+        $states  = get_post_meta( $queue_id, '_pdg_product_states', true );
+
+        if ( ! is_array( $results ) ) {
+            $results = [];
+        }
+
+        if ( ! is_array( $states ) ) {
+            $states = [];
+        }
+
+        $reconciled_missing = 0;
+
+        foreach ( $states as $product_id => $state ) {
+            if ( ! is_array( $state ) ) {
+                continue;
+            }
+
+            $expected_templates = isset( $state['expected_templates'] ) && is_array( $state['expected_templates'] )
+                ? $state['expected_templates']
+                : [];
+
+            if ( empty( $expected_templates ) ) {
+                continue;
+            }
+
+            if ( ! isset( $state['template_results'] ) || ! is_array( $state['template_results'] ) ) {
+                $state['template_results'] = [];
+            }
+
+            foreach ( $expected_templates as $template_id ) {
+                $result_key = $product_id . '_' . $template_id;
+
+                if ( ! isset( $results[ $result_key ] ) ) {
+                    if ( isset( $state['template_results'][ $template_id ] )
+                        && is_array( $state['template_results'][ $template_id ] ) ) {
+                        $state_result = $state['template_results'][ $template_id ];
+                        $results[ $result_key ] = [
+                            'product_id'  => (int) $product_id,
+                            'template_id' => $template_id,
+                            'success'     => ! empty( $state_result['success'] ),
+                            'skipped'     => ! empty( $state_result['skipped'] ),
+                            'message'     => isset( $state_result['message'] ) ? (string) $state_result['message'] : '',
+                            'timestamp'   => current_time( 'timestamp' ),
+                        ];
+                    } else {
+                        $results[ $result_key ] = [
+                            'product_id'  => (int) $product_id,
+                            'template_id' => $template_id,
+                            'success'     => false,
+                            'skipped'     => false,
+                            'message'     => __( 'Queue worker finished without recording a result.', 'product-data-generator' ),
+                            'timestamp'   => current_time( 'timestamp' ),
+                        ];
+                        $reconciled_missing++;
+                    }
+                }
+
+                $result = $results[ $result_key ];
+                $state['template_results'][ $template_id ] = [
+                    'success' => ! empty( $result['success'] ),
+                    'skipped' => ! empty( $result['skipped'] ),
+                    'message' => isset( $result['message'] ) ? (string) $result['message'] : '',
+                ];
+            }
+
+            $states[ $product_id ] = $state;
+        }
+
+        update_post_meta( $queue_id, '_pdg_results', $results );
+        update_post_meta( $queue_id, '_pdg_product_states', $states );
+
+        foreach ( array_keys( $states ) as $product_id ) {
+            self::maybe_finalize_product( $queue_id, $product_id );
+        }
+
+        $progress = self::build_progress_from_results( $queue_id, $results );
+        $processed = $progress['completed'] + $progress['failed'] + $progress['skipped'];
+
+        if ( $processed < $progress['total'] ) {
+            $unaccounted = $progress['total'] - $processed;
+            $progress['failed'] += $unaccounted;
+            $reconciled_missing += $unaccounted;
+        }
+
+        $progress['current_product_id'] = null;
+
+        if ( $reconciled_missing > 0 ) {
+            $progress['reconciled_missing'] = $reconciled_missing;
+        }
+
+        update_post_meta( $queue_id, '_pdg_progress', $progress );
+    }
+
+    /**
+     * Calculate queue counters from the result records.
+     *
+     * @param int   $queue_id Queue post ID.
+     * @param array $results  Queue result records.
+     * @return array
+     */
+    private static function build_progress_from_results( $queue_id, array $results ) {
+        $progress = get_post_meta( $queue_id, '_pdg_progress', true );
+
+        if ( ! is_array( $progress ) ) {
+            $progress = [];
+        }
+
+        $completed = 0;
+        $failed    = 0;
+        $skipped   = 0;
+
+        foreach ( $results as $result ) {
+            if ( ! is_array( $result ) ) {
+                continue;
+            }
+
+            if ( ! empty( $result['skipped'] ) ) {
+                $skipped++;
+            } elseif ( ! empty( $result['success'] ) ) {
+                $completed++;
+            } else {
+                $failed++;
+            }
+        }
+
+        $progress['completed'] = $completed;
+        $progress['failed']    = $failed;
+        $progress['skipped']   = $skipped;
+
+        return $progress;
+    }
+
+    /**
+     * Get the Action Scheduler group for a queue's worker actions.
+     *
+     * @param int $queue_id Queue post ID.
+     * @return string
+     */
+    private static function get_queue_group( $queue_id ) {
+        return 'pdg_queue_' . $queue_id;
     }
 
     /**
@@ -705,9 +957,10 @@ class Queue_Processor {
         $progress['completed_at'] = current_time( 'timestamp' );
         update_post_meta( $queue_id, '_pdg_progress', $progress );
 
-        // Determine final status based on results
+        // Make failures visible and, more importantly, release the processing
+        // lock so a recurring queue can attempt a later run.
         $failed = isset( $progress['failed'] ) ? $progress['failed'] : 0;
-        $status = $failed > 0 ? 'pdg_completed' : 'pdg_completed'; // Could use different status for partial failures
+        $status = $failed > 0 ? 'pdg_failed' : 'pdg_completed';
 
         wp_update_post( [
             'ID'          => $queue_id,
