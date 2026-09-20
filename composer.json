@@ -1,5 +1,7 @@
 {
     "name": "nicscott01/product-data-generator",
+    "description": "WooCommerce product content generation using the WordPress core AI Client.",
+    "license": "GPL-2.0-or-later",
     "authors": [
         {
             "name": "Nicolas Scott",
@@ -8,11 +10,9 @@
     ],
     "type": "wordpress-plugin",
     "require": {
-        "wordpress/wp-ai-client": "^0.2"
+        "php": ">=7.4"
     },
-    "config": {
-        "allow-plugins": {
-            "php-http/discovery": true
-        }
+    "scripts": {
+        "test": "@php tests/adapter.php"
     }
 }

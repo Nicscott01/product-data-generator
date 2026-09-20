@@ -9,7 +9,7 @@
 
 namespace ProductDataGenerator\Queue;
 
-use ProductDataGenerator\AI_Generator;
+use ProductDataGenerator\AI_Client_Adapter;
 use ProductDataGenerator\Template_Registry;
 
 defined( 'ABSPATH' ) || exit;
@@ -518,22 +518,12 @@ class Queue_Processor {
             // Get messages
             $messages = $template->get_messages();
 
-            // Use WordPress AI Client
-            if ( ! class_exists( 'WordPress\AI_Client\AI_Client' ) ) {
-                self::log_result( $queue_id, $product_id, $template_id, false, __( 'WordPress AI Client not available', 'product-data-generator' ) );
-                return;
-            }
-
-            $prompt_builder = \WordPress\AI_Client\AI_Client::prompt_with_wp_error();
-
-            AI_Generator::apply_messages_to_prompt_builder( $prompt_builder, $messages );
-
             // Get temperature from config
             $temperature = isset( $config['temperature'] ) ? floatval( $config['temperature'] ) : 0.7;
             $temperature = max( 0, min( 2, $temperature ) );
 
-            AI_Generator::apply_settings_to_prompt_builder(
-                $prompt_builder,
+            $result = AI_Client_Adapter::generate_text(
+                $messages,
                 $temperature,
                 2000,
                 [
@@ -543,9 +533,6 @@ class Queue_Processor {
                     'product_id'  => $product_id,
                 ]
             );
-
-            // Generate content
-            $result = $prompt_builder->generate_text();
 
             if ( is_wp_error( $result ) ) {
                 self::log_result( $queue_id, $product_id, $template_id, false, $result->get_error_message() );

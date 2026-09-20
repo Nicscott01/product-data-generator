@@ -9,9 +9,8 @@ This document outlines the complete file structure of the Product Data Generator
 product-data-generator/
 ├── product-data-generator.php     # Main plugin file
 ├── init.php                        # Bootstrap file with autoloader
-├── composer.json                   # Dependencies (wp-ai-client)
-├── composer.lock
-├── vendor/                         # Composer dependencies
+├── composer.json                   # PHP requirement and development checks
+├── tests/                          # Adapter and disposable-site regression checks
 ├── TEMPLATE_SYSTEM.md             # Complete documentation
 ├── examples.php                    # Usage examples
 ├── README.md                       # Plugin README
@@ -21,6 +20,7 @@ product-data-generator/
     ├── class-template-registry.php                 # Template registration/management
     ├── class-template-config.php                   # Configuration management
     ├── class-ai-generator.php                      # Main generator orchestration
+    ├── class-ai-client-adapter.php                  # Core wp_ai_client_prompt() boundary
     │
     └── templates/
         ├── class-product-description-template.php       # Full description template
@@ -44,7 +44,7 @@ The foundation for all templates. Defines the contract for:
 - `build_system_prompt()` - Abstract method for AI system instructions
 - `build_user_prompt()` - Abstract method for user request
 - `get_prompt_data()` - Returns complete prompt data
-- `get_messages()` - Returns formatted messages for AI_Client
+- `get_messages()` - Returns formatted messages for the core AI prompt
 - `get_basic_product_data()` - Helper for common product data
 - `set_product()`, `set_context()` - Setters for configuration
 
@@ -81,7 +81,6 @@ Configuration management with dot notation support.
     'product_id' => 123,
     'context' => [],
     'ai_settings' => [
-        'model' => 'gpt-4',
         'temperature' => 0.7,
         'max_tokens' => 1000,
     ],
@@ -105,7 +104,7 @@ Orchestrates the generation process.
 
 **Workflow:**
 1. Setup (validate config, get template, get product)
-2. Generate (get messages, call AI_Client, format content)
+2. Generate (get messages, call AI_Client_Adapter, format content)
 3. Save (optional, based on config)
 
 ## Built-in Templates
@@ -166,21 +165,21 @@ Defined in `Template_Config::get_presets()`:
 
 ### 1. full_description
 - Template: `product_description`
-- Model: GPT-4
+- Model: selected by core or the site preference filter
 - Max tokens: 1500
 - Maps to: `post_content`
 
 ### 2. short_description
 - Template: `product_short_description`
-- Model: GPT-3.5-turbo
+- Model: selected by core or the site preference filter
 - Max tokens: 200
 - Word limit: 50
 - Maps to: `post_excerpt`
 
 ### 3. seo_optimized
 - Template: `product_description`
-- Model: GPT-4
-- Temperature: 0.6
+- Model: selected by core or the site preference filter
+- Temperature: omitted by default (0.6 only with developer opt-in)
 - Include schema: true
 
 ## Helper Functions
@@ -318,10 +317,16 @@ Use filter to add formats:
 
 ## Dependencies
 
-- WordPress 6.0+
+- WordPress 7.0+
 - PHP 7.4+
 - WooCommerce 7.0+
-- wordpress/wp-ai-client ^0.2
+- A separate active text-generation provider, configured through Settings > Connectors
+
+No runtime Composer libraries, SDK, vendor autoloader, or provider is shipped.
+The adapter uses core's `wp_ai_client_prompt()` API. Core chooses a compatible
+model unless the site supplies `product_data_generator_model_preferences`.
+Temperature is omitted unless `product_data_generator_send_temperature` opts in.
+The legacy `ai_settings.model` key does not select a model.
 
 ## Autoloading
 

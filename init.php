@@ -2,8 +2,6 @@
 
 namespace ProductDataGenerator;
 
-use WordPress\AI_Client\AI_Client;
-
 defined( 'ABSPATH' ) || exit;
 
 /**
@@ -45,28 +43,25 @@ spl_autoload_register( function( $class ) {
     }
 });
 
-// 1. Init the AI_Client early (on init hook)
-add_action( 'init', [ \WordPress\AI_Client\AI_Client::class, 'init' ], 5 );
-
-// 2. Initialize template registry (on init hook for normal requests)
+// Initialize template registry (on init hook for normal requests).
 add_action( 'init', [ Template_Registry::class, 'init' ], 10 );
 
-// 3. Initialize REST API
+// Initialize REST API.
 add_action( 'init', [ REST_API::class, 'init' ], 10 );
 
-// 4. Initialize Settings
+// Initialize Settings.
 add_action( 'init', [ Settings::class, 'init' ], 10 );
 
-// 5. Initialize Admin UI
+// Initialize Admin UI.
 add_action( 'init', [ Admin_UI::class, 'init' ], 10 );
 
-// 6. Initialize Queue System
+// Initialize Queue System.
 add_action( 'init', [ \ProductDataGenerator\Queue\Queue_Post_Type::class, 'init' ], 10 );
 add_action( 'init', [ \ProductDataGenerator\Queue\Queue_Admin::class, 'init' ], 10 );
 add_action( 'init', [ \ProductDataGenerator\Queue\Queue_Processor::class, 'init' ], 10 );
 add_action( 'init', [ \ProductDataGenerator\Queue\Queue_Cron::class, 'init' ], 10 );
 
-// 7. Initialize Auto-Save Handler
+// Initialize Auto-Save Handler.
 add_action( 'init', [ Auto_Save_Handler::class, 'init' ], 10 );
 
 /**
@@ -77,11 +72,6 @@ add_action( 'init', [ Auto_Save_Handler::class, 'init' ], 10 );
 function ensure_initialized() {
     // Initialize template registry directly (it has its own guard)
     Template_Registry::init();
-    
-    // Initialize AI_Client if not already done
-    if ( class_exists( '\WordPress\AI_Client\AI_Client' ) && method_exists( '\WordPress\AI_Client\AI_Client', 'init' ) ) {
-        \WordPress\AI_Client\AI_Client::init();
-    }
 }
 
 /**

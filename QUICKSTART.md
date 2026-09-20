@@ -2,13 +2,14 @@
 
 ## Installation
 
-1. Ensure WooCommerce is installed and activated
-2. Install the WordPress AI Client dependency:
-   ```bash
-   cd wp-content/plugins/product-data-generator
-   composer install
-   ```
-3. Activate the plugin in WordPress
+1. Use WordPress 7.0+, PHP 7.4+, and active WooCommerce 7.0+.
+2. Install and activate a compatible AI provider separately; configure its credentials in **Settings > Connectors**.
+3. Activate Product Data Generator 0.1.0. It uses core's `wp_ai_client_prompt()` and requires no bundled SDK or Composer install.
+
+Core chooses a compatible text model. Use `product_data_generator_model_preferences`
+for site-specific model selection; `ai_settings.model` is not used. Temperature
+is omitted unless `product_data_generator_send_temperature` opts in. See
+[provider settings](EXTENDING.md#ai-provider-settings).
 
 ## 5-Minute Quick Start
 
@@ -228,18 +229,18 @@ SEO-optimized content with keyword integration
 ## Available Presets
 
 ### full_description
-- Uses GPT-4
+- Uses a compatible configured text model
 - 1500 max tokens
 - Saves to product description
 
 ### short_description
-- Uses GPT-3.5-turbo
+- Uses a compatible configured text model
 - 50-word limit
 - Saves to short description
 
 ### seo_optimized
-- Uses GPT-4
-- Lower temperature for consistency
+- Uses a compatible configured text model
+- Temperature omitted by default
 - Includes schema markup option
 
 ## Configuration Options
@@ -262,8 +263,7 @@ $config = [
     
     // AI settings
     'ai_settings' => [
-        'model' => 'gpt-4',              // or 'gpt-3.5-turbo'
-        'temperature' => 0.7,             // 0-1, higher = more creative
+        'temperature' => 0.7,             // Omitted unless temperature filter opts in
         'max_tokens' => 1000,             // max response length
     ],
     
@@ -302,8 +302,8 @@ if ( ! $product ) {
 ### AI Client errors
 ```php
 // Ensure AI Client is available
-if ( ! class_exists( 'WordPress\AI_Client\AI_Client' ) ) {
-    echo "WordPress AI Client not found. Run: composer install";
+if ( ! function_exists( 'wp_ai_client_prompt' ) ) {
+    echo 'WordPress 7.0+ with the core AI Client is required.';
 }
 ```
 
@@ -318,7 +318,7 @@ if ( is_wp_error( $result ) ) {
 } else {
     // Success
     echo "Generated content: " . $result['content'];
-    echo "Model used: " . $result['metadata']['model'];
+    echo "Template used: " . $result['metadata']['template_id'];
     echo "Generated at: " . $result['metadata']['generated_at'];
 }
 ```
@@ -329,7 +329,7 @@ if ( is_wp_error( $result ) ) {
 2. **Rate limiting**: Add delays when batch processing
 3. **Test first**: Generate without auto-save, review, then save manually
 4. **Provide context**: The more context you provide, the better the results
-5. **Use appropriate models**: GPT-3.5-turbo for simple tasks, GPT-4 for complex
+5. **Use available models**: core selects compatible models; site preferences must use IDs advertised by the configured provider
 6. **Monitor costs**: AI API calls cost money; use wisely
 7. **Cache results**: Store generated content to avoid regenerating unnecessarily
 

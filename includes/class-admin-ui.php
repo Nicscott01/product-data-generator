@@ -241,17 +241,8 @@ class Admin_UI {
             // Get the messages for AI
             $messages = $template->get_messages();
 
-            // Use WordPress AI Client directly
-            if ( ! class_exists( 'WordPress\AI_Client\AI_Client' ) ) {
-                wp_send_json_error( [ 'message' => __( 'WordPress AI Client is not available.', 'product-data-generator' ) ] );
-            }
-
-            $prompt_builder = \WordPress\AI_Client\AI_Client::prompt_with_wp_error();
-
-            AI_Generator::apply_messages_to_prompt_builder( $prompt_builder, $messages );
-
-            AI_Generator::apply_settings_to_prompt_builder(
-                $prompt_builder,
+            $result = AI_Client_Adapter::generate_text(
+                $messages,
                 null,
                 2000,
                 [
@@ -260,9 +251,6 @@ class Admin_UI {
                     'product_id'  => $product_id,
                 ]
             );
-
-            // Generate text
-            $result = $prompt_builder->generate_text();
 
             if ( is_wp_error( $result ) ) {
                 error_log( sprintf(

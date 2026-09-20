@@ -41,7 +41,7 @@ A complete bulk generation queue system for the Product Data Generator plugin th
 - Per-template configuration:
   - Enable/disable checkbox
   - Skip if generated checkbox (per-template!)
-  - Temperature slider (0-2)
+  - Temperature controls removed; temperature is opt-in through a developer filter
 - Enable/disable toggles dependent fields
 
 **Queue Options:**
@@ -199,7 +199,7 @@ do_action( 'product_data_generator_item_processed', $queue_id, $product_id, $tem
 - [ ] Pause functionality works
 - [ ] Queue completes successfully
 - [ ] Skip logic works per-template
-- [ ] Temperature settings applied correctly
+- [ ] Temperature omitted by default; developer opt-in applies supported values
 
 ## Documentation
 
@@ -210,3 +210,7 @@ Full documentation available in `docs/QUEUE_SYSTEM.md` including:
 - Hook documentation
 - Troubleshooting guide
 - Performance considerations
+
+Version 0.1.0 requires WordPress 7.0+ and a separate provider configured through
+Settings > Connectors. Queue generation uses `AI_Client_Adapter` and core's
+`wp_ai_client_prompt()`. See [the compatibility review](WORDPRESS-7.1-IMPLEMENTATION-REVIEW.md).

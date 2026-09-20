@@ -60,14 +60,14 @@
                                              │
                                              ▼
 ┌─────────────────────────────────────────────────────────────────┐
-│                    WordPress AI_Client                          │
-│                      (wp-ai-client)                             │
+│                          Core AI Client                         │
+│                      (wp_ai_client_prompt)                      │
 └────────────────────────────┬────────────────────────────────────┘
                              │
                              ▼
 ┌─────────────────────────────────────────────────────────────────┐
-│                    OpenAI / AI Service                          │
-│                   (GPT-4, GPT-3.5, etc.)                        │
+│                           AI Provider                           │
+│                      (site-owned provider)                      │
 └────────────────────────────┬────────────────────────────────────┘
                              │
                              ▼
@@ -140,8 +140,8 @@ Product ID + Template ID + Config
                │
                ▼
     ┌──────────────────────────────┐
-    │    WordPress AI_Client       │
-    │  chat_completion($params)    │
+    │    Core AI Client            │
+    │  wp_ai_client_prompt()       │
     └──────────┬───────────────────┘
                │
                ▼
@@ -250,7 +250,7 @@ Product ID + Template ID + Config
 │                                │                            │
 │                                ▼                            │
 │                         ┌──────────────┐                   │
-│                         │  AI_Client   │                   │
+│                         │ Core Client  │                   │
 │                         │  Request     │                   │
 │                         └──────┬───────┘                   │
 │                                │                            │
@@ -308,7 +308,7 @@ Product ID + Template ID + Config
    ↓
 5. Content Generation
    ↓
-   [AI_Client Request]
+   [AI_Client_Adapter -> wp_ai_client_prompt()]
    ↓
 6. Post-Processing
    ↓
@@ -326,8 +326,8 @@ Product ID + Template ID + Config
 │                        Actions Fired                             │
 └──────────────────────────────────────────────────────────────────┘
 
-init (priority 5)
-   └─> AI_Client::init()
+Core initializes its AI Client. Provider plugins register their providers.
+Product Data Generator does not initialize the SDK.
 
 init (priority 10)
    └─> Template_Registry::init()
@@ -420,7 +420,8 @@ Template_Config ────creates───▶ AI_Generator
                     │
                     │ sent to
                     ▼
-               AI_Client
+          AI_Client_Adapter
+               -> core
                     │
                     │ returns
                     ▼
@@ -435,3 +436,18 @@ The system is designed with:
 - **Flexibility**: Config system allows fine-grained control
 - **Reusability**: Templates can be reused with different configs
 - **Maintainability**: Clear structure and comprehensive documentation
+
+
+## Core AI boundary (0.1.0)
+
+WordPress 7.0+ is required. Manual AJAX and queue processing call the same
+`AI_Client_Adapter` as `AI_Generator` (used by REST and helpers). The adapter
+configures messages, model preferences, maximum tokens, and opt-in temperature
+before checking text support and invoking core's public `wp_ai_client_prompt()`
+builder. It leaves formatting, hooks, saves, timestamps, and queue reconciliation
+with their existing callers. A failure returns before success hooks or timestamps.
+
+Providers are installed independently and credentials are managed through
+WordPress Settings > Connectors. No provider, standalone SDK, unscoped PSR copy,
+or vendor autoloader is part of this plugin. Empty default model preferences let
+core select a compatible model; sites retain the existing preference filter.

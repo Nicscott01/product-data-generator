@@ -188,7 +188,7 @@ abstract class Template {
     }
 
     /**
-     * Get formatted messages for AI_Client
+     * Get formatted messages for the core AI prompt
      *
      * @return array
      */

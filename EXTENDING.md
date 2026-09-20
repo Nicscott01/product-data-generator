@@ -542,13 +542,59 @@ $product = wc_get_product( 123 );
 $template->set_product( $product );
 $messages = $template->get_messages();
 
-// Use WordPress AI Client
-$prompt_builder = \WordPress\AI_Client\AI_Client::prompt_with_wp_error();
-$prompt_builder->using_system_instruction( $messages[0]['content'] );
-$prompt_builder->with_text( $messages[1]['content'] );
-$result = $prompt_builder->generate_text();
+// Use the shared adapter, which calls core's public wp_ai_client_prompt().
+$result = \ProductDataGenerator\AI_Client_Adapter::generate_text(
+    $messages,
+    null,
+    1000,
+    [ 'source' => 'custom_template', 'template_id' => 'book_genre', 'product_id' => 123 ]
+);
 
 if ( ! is_wp_error( $result ) ) {
     echo $result;
 }
 ```
+
+
+## AI provider settings
+
+Version 0.1.0 requires WordPress 7.0+ and a separately installed and configured
+text-generation provider. Manage credentials in WordPress Settings > Connectors,
+never in this plugin. All built-in generation paths use `AI_Client_Adapter` and
+core's public `wp_ai_client_prompt()` API. No standalone SDK is loaded.
+
+Core selects a compatible model by default. To order preferences, use model IDs
+advertised by your configured provider/account. Preferences are advisory: core
+can fall back to another compatible model. They do not enforce a provider or
+model allowlist:
+
+```php
+add_filter( 'product_data_generator_model_preferences', function( $preferences, $context ) {
+    // This option is site-owned: an ordered list of model IDs or [ provider ID, model ID ] pairs.
+    $site_preferences = get_option( 'my_site_pdg_model_preferences', [] );
+    return is_array( $site_preferences ) ? $site_preferences : $preferences;
+}, 10, 2 );
+```
+
+The context remains `source`, `template_id`, and `product_id`; queue calls also
+include `queue_id`. Sources are `generator` (including REST/helpers), `admin_ajax`,
+and `queue`. The existing public message/settings helpers on `AI_Generator`
+continue to delegate to the adapter. `ai_settings.model` is an unused legacy key.
+
+`product_data_generator_ai_params` still runs on generator/REST/helper requests
+with the generator as its second argument. It can change `messages`, `max_tokens`,
+and `temperature`. Manual and queue paths retain their existing fixed 2000-token
+limit and do not gain this generator-specific filter.
+
+Temperature remains omitted by default. Enable it only for a model that supports
+it; the filter receives `(false, $temperature, $context)`. A null temperature
+(including manual editor requests) is always omitted. Queue values still clamp
+to 0–2, and generator defaults/presets keep their existing numeric values.
+
+The adapter returns core generation `WP_Error` objects unchanged, including HTTP
+status and provider details. Missing core returns `pdg_ai_client_unavailable`;
+a false support check returns `pdg_ai_text_generation_unsupported` with setup
+instructions. Core's support check can collapse missing/invalid credentials to
+false, so that error lists provider, credentials, and model/settings checks.
+Unexpected throwables become `pdg_ai_generation_exception`. No credential values
+are stored or selected by Product Data Generator.

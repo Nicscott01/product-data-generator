@@ -9,8 +9,6 @@
 
 namespace ProductDataGenerator;
 
-use WordPress\AI_Client\AI_Client;
-
 defined( 'ABSPATH' ) || exit;
 
 class AI_Generator {
@@ -114,14 +112,6 @@ class AI_Generator {
             return $this->setup_error;
         }
 
-        // Ensure AI_Client is initialized
-        if ( ! class_exists( 'WordPress\AI_Client\AI_Client' ) ) {
-            return new \WP_Error(
-                'ai_client_missing',
-                __( 'WordPress AI Client is not available.', 'product-data-generator' )
-            );
-        }
-
         /**
          * Fires before content generation
          *
@@ -148,12 +138,8 @@ class AI_Generator {
         ], $this );
 
         try {
-            // Build the prompt with system instruction and user message
-            $prompt_builder = AI_Client::prompt_with_wp_error();
-            
-            self::apply_messages_to_prompt_builder( $prompt_builder, $messages );
-            self::apply_settings_to_prompt_builder(
-                $prompt_builder,
+            $content = AI_Client_Adapter::generate_text(
+                $params['messages'],
                 isset( $params['temperature'] ) ? (float) $params['temperature'] : null,
                 isset( $params['max_tokens'] ) ? (int) $params['max_tokens'] : null,
                 [
@@ -162,10 +148,7 @@ class AI_Generator {
                     'product_id'  => $this->config->get_product_id(),
                 ]
             );
-            
-            // Generate text
-            $content = $prompt_builder->generate_text();
-            
+
             if ( is_wp_error( $content ) ) {
                 // Log the error
                 $this->log_response( null, $content, $messages );
@@ -220,96 +203,21 @@ class AI_Generator {
     }
 
     /**
-     * Apply template messages to a WP AI Client prompt builder.
+     * Apply template messages to a core prompt builder.
      *
-     * @param object $prompt_builder Prompt builder instance.
-     * @param array  $messages Template messages.
+     * Kept for integrations using the existing public helper.
      */
     public static function apply_messages_to_prompt_builder( $prompt_builder, array $messages ) {
-        if ( ! empty( $messages[0]['content'] ) && isset( $messages[0]['role'] ) && 'system' === $messages[0]['role'] ) {
-            $prompt_builder->using_system_instruction( $messages[0]['content'] );
-        }
-
-        if ( ! empty( $messages[1]['content'] ) && isset( $messages[1]['role'] ) && 'user' === $messages[1]['role'] ) {
-            $prompt_builder->with_text( $messages[1]['content'] );
-        }
+        AI_Client_Adapter::apply_messages_to_prompt_builder( $prompt_builder, $messages );
     }
 
     /**
-     * Apply supported AI settings to a WP AI Client prompt builder.
+     * Apply AI settings to a core prompt builder.
      *
-     * Temperature is intentionally omitted by default because current upstream
-     * models can reject it with a 400 response. Sites that use a model which
-     * still supports temperature can re-enable it with the filter below.
-     *
-     * @param object     $prompt_builder Prompt builder instance.
-     * @param float|null $temperature Temperature value.
-     * @param int|null   $max_tokens Maximum output tokens.
-     * @param array      $context Request context.
+     * Kept for integrations using the existing public helper.
      */
     public static function apply_settings_to_prompt_builder( $prompt_builder, $temperature = null, $max_tokens = null, array $context = [] ) {
-        self::apply_model_preferences_to_prompt_builder( $prompt_builder, $context );
-
-        if ( null !== $max_tokens ) {
-            $prompt_builder->using_max_tokens( (int) $max_tokens );
-        }
-
-        /**
-         * Filter whether Product Data Generator sends temperature to the AI client.
-         *
-         * Default false avoids models that now reject `temperature` as deprecated.
-         *
-         * @param bool       $send_temperature Whether to send temperature.
-         * @param float|null $temperature Temperature value.
-         * @param array      $context Request context.
-         */
-        $send_temperature = (bool) apply_filters( 'product_data_generator_send_temperature', false, $temperature, $context );
-
-        if ( $send_temperature && null !== $temperature ) {
-            $prompt_builder->using_temperature( (float) $temperature );
-        }
-    }
-
-    /**
-     * Apply preferred AI models to avoid upstream default model selection surprises.
-     *
-     * @param object $prompt_builder Prompt builder instance.
-     * @param array  $context Request context.
-     */
-    private static function apply_model_preferences_to_prompt_builder( $prompt_builder, array $context = [] ) {
-        if ( ! is_callable( [ $prompt_builder, 'using_model_preference' ] ) ) {
-            return;
-        }
-
-        /**
-         * Filter preferred AI models for Product Data Generator requests.
-         *
-         * Values follow WP AI Client's `using_model_preference()` format: model IDs
-         * as strings, or provider/model tuples such as [ 'anthropic', 'claude-opus-4-8' ].
-         *
-         * @param array $model_preferences Preferred models in priority order.
-         * @param array $context Request context.
-         */
-        $model_preferences = apply_filters(
-            'product_data_generator_model_preferences',
-            [
-                [ 'anthropic', 'claude-opus-4-8' ],
-            ],
-            $context
-        );
-
-        if ( ! is_array( $model_preferences ) || empty( $model_preferences ) ) {
-            return;
-        }
-
-        try {
-            $prompt_builder->using_model_preference( ...$model_preferences );
-        } catch ( \Throwable $e ) {
-            error_log( sprintf(
-                '[Product Data Generator] Ignoring invalid model preferences: %s',
-                $e->getMessage()
-            ) );
-        }
+        AI_Client_Adapter::apply_settings_to_prompt_builder( $prompt_builder, $temperature, $max_tokens, $context );
     }
 
     /**

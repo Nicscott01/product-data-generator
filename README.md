@@ -4,7 +4,7 @@ A powerful WooCommerce plugin that uses AI to automatically generate product des
 
 ## Features
 
-- 🤖 **AI-Powered Content Generation** - Uses WordPress AI Client with GPT models
+- 🤖 **AI-Powered Content Generation** - Uses the WordPress core AI Client with a site-configured provider
 - 📝 **Multiple Templates** - Built-in templates for descriptions, short descriptions, and SEO content
 - ⚙️ **Flexible Configuration** - Extensive customization through config system and hooks
 - 🎨 **Custom Templates** - Easy to create your own templates for specific needs
@@ -15,22 +15,42 @@ A powerful WooCommerce plugin that uses AI to automatically generate product des
 
 ## Requirements
 
-- WordPress 6.0+
+- WordPress 7.0+
 - PHP 7.4+
 - WooCommerce 7.0+
-- [WordPress AI Client](https://github.com/WordPress/wp-ai-client) ^0.2
+- A separately installed, active AI provider with valid credentials in **Settings > Connectors**
 
 ## Installation
 
-1. Upload the plugin to `/wp-content/plugins/product-data-generator/`
-2. Run `composer install` in the plugin directory
-3. Activate the plugin through WordPress admin
-4. Ensure WooCommerce is installed and activated
+1. Ensure WordPress 7.0+ and WooCommerce 7.0+ are installed and active.
+2. Upload the plugin to `/wp-content/plugins/product-data-generator/` and activate it.
+3. Install a compatible provider separately, such as the official [AI Provider for Anthropic](https://wordpress.org/plugins/ai-provider-for-anthropic/).
+4. Configure that provider through WordPress **Settings > Connectors** (or the provider's supported site-owned configuration).
 
-```bash
-cd wp-content/plugins/product-data-generator
-composer install
-```
+Product Data Generator 0.1.0 uses core's public `wp_ai_client_prompt()` API. It
+ships no AI SDK, provider, credentials, or Composer runtime libraries; no plugin
+`composer install` is required. Do not install the old standalone AI Client
+alongside WordPress core. Provider installation and credentials belong to the site.
+
+**Breaking upgrade:** deploy 0.1.0 together with WordPress 7.0+ and a configured
+provider. Do not deploy it alone to WordPress 6.9. For the Perkins Cove 7.1
+rollout, validation limits, and rollback checklist, see
+[the compatibility review](docs/WORDPRESS-7.1-IMPLEMENTATION-REVIEW.md).
+
+### Provider and model selection
+
+By default, core selects a compatible text model from the site's configured
+providers. The plugin no longer pins an Anthropic model. Sites can supply ordered
+model IDs or `[ provider_id, model_id ]` pairs via
+`product_data_generator_model_preferences`; only use IDs advertised for that
+account. Unavailable preferences fall back to another compatible model under core's
+selection policy. If no compatible model is available, generation returns an error.
+`ai_settings.model` is retained as an unused legacy configuration key; it does
+not select a model. See [extension examples](EXTENDING.md#ai-provider-settings).
+
+Maximum-token settings are unchanged. Temperature is omitted unless
+`product_data_generator_send_temperature` explicitly enables it and a non-null
+value is supplied. Manual editor generation supplies no temperature.
 
 ## Quick Usage
 
@@ -107,12 +127,13 @@ Generates SEO-optimized content with keyword integration.
 
 ## Architecture
 
-The plugin uses a modular architecture with four core components:
+The plugin uses a modular architecture with five core components:
 
 1. **Template** - Base class defining data aggregation and prompt building
 2. **Template Registry** - Manages template registration and retrieval
 3. **Template Config** - Configuration management with presets
 4. **AI Generator** - Orchestrates the generation process
+5. **AI Client Adapter** - Configures and checks core prompts for generator, AJAX, and queue requests
 
 See [FILE_STRUCTURE.md](FILE_STRUCTURE.md) for detailed architecture documentation.
 
@@ -130,7 +151,6 @@ $config = [
         'word_limit' => 250,
     ],
     'ai_settings' => [
-        'model' => 'gpt-4',
         'max_tokens' => 1000,
     ],
     'output_format' => 'html',
@@ -143,9 +163,9 @@ $config = [
 
 ### Available Presets
 
-- `full_description` - GPT-4, comprehensive descriptions
-- `short_description` - GPT-3.5-turbo, concise summaries
-- `seo_optimized` - GPT-4, SEO-focused content
+- `full_description` - comprehensive descriptions
+- `short_description` - concise summaries
+- `seo_optimized` - SEO-focused content
 
 ## Customization
 
@@ -282,11 +302,11 @@ $templates = ProductDataGenerator\Template_Registry::get_all();
 var_dump( array_keys( $templates ) );
 ```
 
-**"WordPress AI Client not found"**
-```bash
-cd wp-content/plugins/product-data-generator
-composer install
-```
+**Core AI Client or provider unavailable**
+Confirm WordPress 7.0+ is running and `wp_ai_client_prompt()` exists. For
+`pdg_ai_text_generation_unsupported`, check the active provider, its credentials
+in Settings > Connectors, AI availability, and the requested model/settings.
+Core/provider errors returned during generation retain their code and data.
 
 **Generation errors**
 ```php
@@ -346,6 +366,14 @@ GNU General Public License for more details.
 ```
 
 ## Changelog
+
+### 0.1.0
+- Require WordPress 7.0+ and use its public AI Client API through one shared adapter.
+- Remove the standalone AI SDK, transitive vendor tree, lockfile, and obsolete initialization.
+- Leave providers and credentials to the site; default to core's compatible model selection.
+- Preserve hooks, caller context, generation/save results, queue reconciliation, token limits, and temperature opt-in.
+- Honor message changes from the existing `product_data_generator_ai_params` filter.
+- Add adapter and disposable WordPress integration checks. See the compatibility review for executed tests and limits.
 
 ### 0.0.8
 - Reconcile queue progress only after all Action Scheduler workers have settled, preventing a lost concurrent progress update from leaving a queue permanently marked as processing.

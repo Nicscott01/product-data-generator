@@ -40,8 +40,9 @@ class Template_Config {
             'template_id' => 'product_description',
             'product_id' => null,
             'context' => [],
+            // The legacy model key is retained; use the model-preference filter for selection.
             'ai_settings' => [
-                'model' => 'gpt-4',
+                'model' => null,
                 'temperature' => 0.7,
                 'max_tokens' => 1000,
             ],
@@ -235,7 +236,7 @@ class Template_Config {
             'full_description' => [
                 'template_id' => 'product_description',
                 'ai_settings' => [
-                    'model' => 'gpt-4',
+                    'model' => null,
                     'temperature' => 0.7,
                     'max_tokens' => 1500,
                 ],
@@ -250,7 +251,7 @@ class Template_Config {
                     'word_limit' => 50,
                 ],
                 'ai_settings' => [
-                    'model' => 'gpt-3.5-turbo',
+                    'model' => null,
                     'temperature' => 0.7,
                     'max_tokens' => 200,
                 ],
@@ -266,7 +267,7 @@ class Template_Config {
                     'include_schema' => true,
                 ],
                 'ai_settings' => [
-                    'model' => 'gpt-4',
+                    'model' => null,
                     'temperature' => 0.6,
                     'max_tokens' => 1000,
                 ],

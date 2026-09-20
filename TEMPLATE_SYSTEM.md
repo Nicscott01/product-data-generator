@@ -47,7 +47,6 @@ $config = [
         'word_limit' => 250,
     ],
     'ai_settings' => [
-        'model' => 'gpt-4',
         'temperature' => 0.8,
         'max_tokens' => 1500,
     ],
@@ -171,10 +170,10 @@ Presets provide pre-configured settings for common use cases:
 ### Available Presets
 
 ```php
-// Full description with GPT-4
+// Full description with the configured provider
 $generator = AI_Generator::from_preset( 'full_description', $product_id );
 
-// Short description with GPT-3.5-turbo
+// Short description with the configured provider
 $generator = AI_Generator::from_preset( 'short_description', $product_id );
 
 // SEO-optimized description
@@ -192,7 +191,6 @@ add_filter( 'product_data_generator_config_presets', function( $presets ) {
             'style' => 'persuasive',
         ],
         'ai_settings' => [
-            'model' => 'gpt-4',
             'temperature' => 0.9,
             'max_tokens' => 2000,
         ],
@@ -293,9 +291,8 @@ add_filter( 'product_data_generator_description_product_data', function( $data, 
 add_filter( 'product_data_generator_ai_params', function( $params, $generator ) {
     $product = $generator->get_product();
     
-    // Use different models based on product type
+    // Allow more output for variable products
     if ( $product->is_type( 'variable' ) ) {
-        $params['model'] = 'gpt-4';
         $params['max_tokens'] = 2000;
     }
     
@@ -350,8 +347,7 @@ $config = [
         // Custom context data passed to template
     ],
     'ai_settings' => [
-        'model' => 'gpt-4',           // AI model to use
-        'temperature' => 0.7,          // Creativity (0-1)
+        'temperature' => 0.7,          // Omitted unless temperature filter opts in
         'max_tokens' => 1000,          // Maximum response length
     ],
     'output_format' => 'html',         // html, text, markdown, or custom
@@ -466,9 +462,21 @@ add_filter( 'product_data_generator_basic_product_data', function( $data ) {
 ```
 
 ### AI Client Not Available
-Ensure the WordPress AI Client plugin is installed and initialized:
+Require WordPress 7.0+ with core AI support, plus a separate provider configured in Settings > Connectors:
 ```php
-if ( ! class_exists( 'WordPress\AI_Client\AI_Client' ) ) {
-    // Install wordpress/wp-ai-client
+if ( ! function_exists( 'wp_ai_client_prompt' ) ) {
+    // Upgrade WordPress; do not install a standalone SDK
 }
 ```
+
+
+## Core AI integration (0.1.0)
+
+All requests pass through `AI_Client_Adapter` to `wp_ai_client_prompt()`. Core
+selects a compatible text model from the site's configured providers. Use
+`product_data_generator_model_preferences` for model preferences; the old
+`ai_settings.model` key is not used. Provider installation and credentials remain
+site-owned. Temperature settings only take effect when
+`product_data_generator_send_temperature` opts in; default requests omit them.
+See [the extension reference](EXTENDING.md#ai-provider-settings) for filter contexts
+and error handling.

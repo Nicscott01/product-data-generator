@@ -1,0 +1,7 @@
+/tests export-ignore
+/tests/** export-ignore
+/docs/WORDPRESS-7.1-AI-CLIENT-COMPATIBILITY-SPEC.md export-ignore
+/test-autoloader.php export-ignore
+/debug-queue.php export-ignore
+/.gitignore export-ignore
+/.gitattributes export-ignore

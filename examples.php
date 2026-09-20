@@ -29,7 +29,7 @@ function example_generate_simple_description() {
     echo $result['content'];
     
     // Access metadata
-    $model_used = $result['metadata']['model'];
+    $template_used = $result['metadata']['template_id'];
     $generated_at = $result['metadata']['generated_at'];
 }
 
@@ -91,7 +91,7 @@ function example_custom_context() {
             'word_limit' => 250,
         ],
         'ai_settings' => [
-            'temperature' => 0.8, // More creative
+            'temperature' => 0.8, // Only sent when the temperature filter opts in
         ],
     ];
     
@@ -331,11 +331,6 @@ add_filter( 'product_data_generator_ai_params', function( $params, $generator ) 
         $params['temperature'] = 0.7;
     }
     
-    // Use GPT-4 for expensive products
-    if ( $product->get_price() > 500 ) {
-        $params['model'] = 'gpt-4';
-    }
-    
     return $params;
 }, 10, 2 );
 
@@ -362,7 +357,7 @@ add_filter( 'product_data_generator_generated_content', function( $result, $gene
     $history[] = [
         'date' => current_time( 'mysql' ),
         'template' => $result['metadata']['template_id'],
-        'model' => $result['metadata']['model'],
+        'product_id' => $result['metadata']['product_id'],
     ];
     update_post_meta( $product->get_id(), '_ai_generation_history', $history );
     

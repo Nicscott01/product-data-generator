@@ -9,7 +9,7 @@ The Bulk Generation Queue system allows you to generate AI content for multiple 
 - **Per-Template Control**: Configure each template individually with:
   - Enable/disable toggle
   - Skip if already generated (per-template)
-  - Custom temperature setting
+  - Temperature is omitted by default; developers can explicitly opt in
 - **Progress Tracking**: Real-time progress monitoring with success/failure counts
 - **Queue Locking**: Only one queue can process at a time
 - **Pause/Resume**: Pause processing and resume later
@@ -48,7 +48,7 @@ In the **Generation Settings** metabox:
 1. Check the templates you want to generate
 2. For each template:
    - **Skip if Generated**: Check to skip products that already have this template generated
-   - **Temperature**: Set creativity level (0-2, default 0.7)
+   - Temperature is not shown in the UI. Existing queue values are only sent when the developer filter opts in.
 
 **Important:** Skip logic is per-template! You can:
 - Regenerate some templates while skipping others
@@ -284,3 +284,7 @@ AI API calls are made sequentially with delays:
 - Schedule queues for later execution
 - Template dependencies (generate A before B)
 - Conditional generation based on product attributes
+
+Version 0.1.0 requires WordPress 7.0+ and a separate provider configured through
+Settings > Connectors. Queue generation uses `AI_Client_Adapter` and core's
+`wp_ai_client_prompt()`. See [the compatibility review](WORDPRESS-7.1-IMPLEMENTATION-REVIEW.md).
