@@ -47,10 +47,14 @@ add_filter( 'pre_http_request', function( $preempt, $args, $url ) use ( $pdg_tes
             $data = [ 'type' => 'error', 'error' => [ 'type' => 'authentication_error', 'message' => 'Invalid API key. Check Settings > Connectors.' ] ];
         }
     } elseif ( false !== strpos( $url, '/messages' ) ) {
+        $parts = $body['messages'][0]['content'] ?? [];
+        $text = in_array( 'image', array_column( $parts, 'type' ), true )
+            ? 'A wide silver cuff with a hammered finish.'
+            : '{"meta_title":"Fixture title","meta_description":"Fixture description","focus_keyword":"fixture book"}';
         $data = [
             'id' => 'msg_pdg_fixture', 'type' => 'message', 'role' => 'assistant',
             'model' => $body['model'], 'stop_reason' => 'end_turn', 'stop_sequence' => null,
-            'content' => [ [ 'type' => 'text', 'text' => '{"meta_title":"Fixture title","meta_description":"Fixture description","focus_keyword":"fixture book"}' ] ],
+            'content' => [ [ 'type' => 'text', 'text' => $text ] ],
             'usage' => [ 'input_tokens' => 10, 'output_tokens' => 20 ],
         ];
         if ( 'generation-401' === $pdg_test_mode ) {

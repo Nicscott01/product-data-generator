@@ -28,6 +28,10 @@ class Auto_Save_Handler {
      * @param int $product_id Product ID
      */
     public static function handle_auto_save( $content, $template_id, $product_id ) {
+        if ( Settings::is_draft_mode() ) {
+            return;
+        }
+
         // Get the product
         $product = wc_get_product( $product_id );
         
@@ -100,27 +104,10 @@ class Auto_Save_Handler {
             return;
         }
 
-        // Save to Yoast SEO if available
-        if ( class_exists( 'WPSEO_Meta' ) ) {
-            if ( isset( $seo_data['meta_title'] ) ) {
-                update_post_meta( $product->get_id(), '_yoast_wpseo_title', sanitize_text_field( $seo_data['meta_title'] ) );
+        foreach ( SEO_Fields::keys() as $field => $key ) {
+            if ( isset( $seo_data[ $field ] ) && is_string( $seo_data[ $field ] ) ) {
+                update_post_meta( $product->get_id(), $key, wp_slash( sanitize_text_field( $seo_data[ $field ] ) ) );
             }
-            
-            if ( isset( $seo_data['meta_description'] ) ) {
-                update_post_meta( $product->get_id(), '_yoast_wpseo_metadesc', sanitize_text_field( $seo_data['meta_description'] ) );
-            }
-            
-            if ( isset( $seo_data['focus_keyword'] ) ) {
-                update_post_meta( $product->get_id(), '_yoast_wpseo_focuskw', sanitize_text_field( $seo_data['focus_keyword'] ) );
-            }
-            
-            error_log( sprintf( 
-                'PDG Auto-Save: Saved SEO data for product #%d (%s)', 
-                $product->get_id(), 
-                $product->get_name() 
-            ) );
-        } else {
-            error_log( 'PDG Auto-Save: Yoast SEO not available for product #' . $product->get_id() );
         }
     }
 }

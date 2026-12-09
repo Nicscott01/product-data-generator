@@ -8,6 +8,9 @@
 namespace ProductDataGenerator\Queue;
 
 use ProductDataGenerator\Template_Registry;
+use ProductDataGenerator\Draft_Fields;
+use ProductDataGenerator\Drafts;
+use ProductDataGenerator\Settings;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -321,6 +324,12 @@ class Queue_Admin {
      */
     public static function render_templates_metabox( $post ) {
         $templates = Template_Registry::get_all();
+        $draft_mode = Settings::is_draft_mode();
+        if ( $draft_mode ) {
+            $templates = array_intersect_key( $templates, array_flip( Drafts::available_templates() ) );
+        } else {
+            unset( $templates[ Draft_Fields::IMAGE_TEMPLATE ] );
+        }
         $template_config = get_post_meta( $post->ID, '_pdg_template_config', true );
         
         if ( ! is_array( $template_config ) ) {
@@ -330,7 +339,9 @@ class Queue_Admin {
         ?>
         <div class="pdg-templates-config">
             <p class="description">
-                <?php esc_html_e( 'Select which templates to generate, and whether each should be skipped when it already has generated content.', 'product-data-generator' ); ?>
+                <?php echo esc_html( $draft_mode
+                    ? __( 'This run prepares missing or stale drafts. It skips product pre-tasks and post-run changes.', 'product-data-generator' )
+                    : __( 'Select which templates to generate, and whether each should be skipped when it already has generated content.', 'product-data-generator' ) ); ?>
             </p>
 
             <table class="pdg-templates-table">
@@ -338,7 +349,9 @@ class Queue_Admin {
                     <tr>
                         <th class="check-column"></th>
                         <th><?php esc_html_e( 'Template', 'product-data-generator' ); ?></th>
-                        <th><?php esc_html_e( 'Skip if Generated', 'product-data-generator' ); ?></th>
+                        <?php if ( ! $draft_mode ) : ?>
+                            <th><?php esc_html_e( 'Skip if Generated', 'product-data-generator' ); ?></th>
+                        <?php endif; ?>
                     </tr>
                 </thead>
                 <tbody>
@@ -366,7 +379,7 @@ class Queue_Admin {
                                     <?php endif; ?>
                                 </label>
                             </td>
-                            <td class="pdg-template-skip">
+                            <td class="pdg-template-skip" <?php if ( $draft_mode ) { echo 'hidden'; } ?>>
                                 <label>
                                     <input 
                                         type="checkbox" 

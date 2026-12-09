@@ -151,6 +151,7 @@ class Template_Registry {
         
         // Register SEO template
         self::register( new Templates\Product_SEO_Template() );
+        self::register( new Templates\Product_Image_Alt_Template() );
 
         /**
          * Fires when default templates are registered

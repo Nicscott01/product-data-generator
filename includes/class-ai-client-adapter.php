@@ -21,6 +21,15 @@ class AI_Client_Adapter {
      * @return string|\WP_Error Generated text or the original core error.
      */
     public static function generate_text( array $messages, ?float $temperature, ?int $max_tokens, array $context = [] ) {
+        return self::generate( $messages, $temperature, $max_tokens, $context, false );
+    }
+
+    /** Return the text and the provider/model that actually generated it. */
+    public static function generate_with_metadata( array $messages, ?float $temperature, int $max_tokens, array $context, ?string $image = null ) {
+        return self::generate( $messages, $temperature, $max_tokens, $context, true, $image );
+    }
+
+    private static function generate( array $messages, ?float $temperature, ?int $max_tokens, array $context, bool $include_metadata, ?string $image = null ) {
         if ( ! function_exists( 'wp_ai_client_prompt' ) ) {
             return new \WP_Error(
                 'pdg_ai_client_unavailable',
@@ -32,6 +41,9 @@ class AI_Client_Adapter {
         try {
             $prompt_builder = wp_ai_client_prompt();
             self::apply_messages_to_prompt_builder( $prompt_builder, $messages );
+            if ( null !== $image ) {
+                $prompt_builder->with_file( $image );
+            }
             self::apply_settings_to_prompt_builder( $prompt_builder, $temperature, $max_tokens, $context );
 
             $supported = $prompt_builder->is_supported_for_text_generation();
@@ -50,7 +62,18 @@ class AI_Client_Adapter {
 
             // Core can return its builder in an error state from a support check.
             // The generating method exposes that WP_Error without sending a request.
-            return $prompt_builder->generate_text();
+            if ( ! $include_metadata ) {
+                return $prompt_builder->generate_text();
+            }
+            $result = $prompt_builder->generate_text_result();
+            if ( is_wp_error( $result ) ) {
+                return $result;
+            }
+            return [
+                'text' => $result->toText(),
+                'provider' => $result->getProviderMetadata()->getId(),
+                'model' => $result->getModelMetadata()->getId(),
+            ];
         } catch ( \Throwable $e ) {
             return new \WP_Error(
                 'pdg_ai_generation_exception',

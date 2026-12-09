@@ -55,8 +55,24 @@ The suite uses real core prompt builders, the official provider's discovery,
 authentication, serialization, response parsing, and errors; actual WooCommerce
 products; and stored Action Scheduler actions. It executes actions deterministically
 rather than waiting for cron. It does not call a paid AI API or validate real keys.
-The SEO assertions exercise the existing Yoast metadata branch with a marker
-class; they do not test an installed Yoast or Rank Math plugin.
+The compatibility suite exercises the existing Yoast metadata branch with a
+marker class. Run the draft suite with installed SEO plugins to check the
+metadata used by each.
+
+```sh
+wp --path=/disposable/site plugin activate seo-by-rank-math
+wp --path=/disposable/site eval-file tests/drafts.php
+wp --path=/disposable/site plugin deactivate seo-by-rank-math
+wp --path=/disposable/site plugin activate wordpress-seo
+PDG_TEST_SEO=yoast wp --path=/disposable/site eval-file tests/drafts.php
+wp --path=/disposable/site plugin deactivate wordpress-seo
+PDG_TEST_SEO=none wp --path=/disposable/site eval-file tests/drafts.php
+```
+
+Install both SEO plugins on the disposable site before running those commands.
+The draft suite covers draft storage and visibility, stale approval, staff
+edits, regeneration instructions, Rank Math and Yoast metadata, alt text, and
+rate-limited queue work.
 
 Run the web server in a separate terminal:
 
@@ -73,7 +89,8 @@ python3 tests/http_checks.py /private/tmp/pdg-wp71-compat/wordpress
 This logs in through WordPress, opens the actual product editor, obtains its
 nonce, and calls the same AJAX action as the Generate button. It also exercises
 authenticated HTTP REST, real product saves, and failure timestamp preservation.
-It does not visually click the browser UI.
+It also creates temporary WordPress application passwords and verifies access
+to every draft route and publication of a staff edit.
 
 For the old-core guard, install a separate disposable WordPress 6.9.7 site, copy
 the plugin, and run `wp --path=/disposable/old-core plugin activate product-data-generator`.
@@ -81,4 +98,5 @@ The command must fail with the WordPress 7.0 minimum-version message.
 
 Live API generation, production database behavior, and the full site's dependency
 graph remain separate staging/deployment checks. See
-[the implementation review](../docs/WORDPRESS-7.1-IMPLEMENTATION-REVIEW.md).
+[the implementation review](../docs/WORDPRESS-7.1-IMPLEMENTATION-REVIEW.md) and
+[the Matcher staging walkthrough](../docs/MATCHER_INTEGRATION.md#staging-check).

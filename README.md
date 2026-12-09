@@ -11,6 +11,7 @@ A powerful WooCommerce plugin that uses AI to automatically generate product des
 - 🔌 **Developer-Friendly** - Comprehensive hooks, filters, and extension points
 - 📦 **Preset Configurations** - Pre-configured settings for common use cases
 - 💾 **Auto-Save** - Optionally save generated content automatically
+- **Draft Review** - Review generated descriptions, SEO metadata, and image alt text before publishing
 - 🎯 **Context-Aware** - Provide custom context for better, more targeted content
 
 ## Requirements
@@ -52,7 +53,22 @@ Maximum-token settings are unchanged. Temperature is omitted unless
 `product_data_generator_send_temperature` explicitly enables it and a non-null
 value is supplied. Manual editor generation supplies no temperature.
 
+## Matcher integration
+
+In WordPress, open **Products → AI Content Settings** and enable **Require
+draft review**. Enter your brand voice and style guide on the same screen.
+Give Matcher's WordPress account the **Product Draft Reviewer** role and create
+an application password for it. Matcher can list, generate, edit, approve, and
+reject drafts under `/wp-json/product-data-generator/v1/drafts`.
+
+The product editor and scheduled queues create drafts while review is enabled.
+Approval publishes the selected fields. SEO uses the active Rank Math or Yoast
+metadata, and alt text is reviewed per featured or gallery attachment.
+See the [REST contract and staging walkthrough](docs/MATCHER_INTEGRATION.md).
+
 ## Quick Usage
+
+These PHP examples assume draft review is disabled. See the [draft configuration example](EXTENDING.md#matcher-integration) when review is enabled.
 
 ### Basic Example
 
@@ -124,6 +140,14 @@ Generates SEO-optimized content with keyword integration.
 - Structured with headings
 - Search intent matching
 - Schema markup support
+
+In draft mode, the template generates separate SEO meta title, meta description,
+and focus keyword drafts for the active SEO plugin.
+
+### Product Image Alt Text (`product_image_alt`)
+
+Generates an alt text draft for each featured or gallery image. The configured AI
+provider needs a model that accepts images and returns text.
 
 ## Architecture
 

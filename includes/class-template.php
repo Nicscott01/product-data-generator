@@ -164,9 +164,15 @@ abstract class Template {
         $system_prompt = $this->build_system_prompt();
         $user_prompt = $this->build_user_prompt();
 
-        // Inject brand voice into system prompt if configured
-        $brand_voice = Settings::get( 'brand_voice' );
-        if ( ! empty( $brand_voice ) ) {
+        /**
+         * Filter the site's style guide before adding it to a template prompt.
+         *
+         * @param string           $brand_voice Site setting.
+         * @param Template         $template    Template building the prompt.
+         * @param \WC_Product|null $product     Product, when available.
+         */
+        $brand_voice = apply_filters( 'product_data_generator_brand_voice', Settings::get( 'brand_voice', '' ), $this, $this->product );
+        if ( is_string( $brand_voice ) && '' !== trim( $brand_voice ) ) {
             $system_prompt .= "\n\n## BRAND VOICE & STYLE GUIDELINES:\n\n" . $brand_voice;
         }
 

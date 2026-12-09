@@ -71,7 +71,7 @@ class Test_Prompt_Builder {
         if ( 'is_supported_for_text_generation' === $method ) {
             return $this->supported;
         }
-        if ( 'generate_text' === $method ) {
+        if ( 'generate_text' === $method || 'generate_text_result' === $method ) {
             return $this->result;
         }
         return $this;
@@ -158,6 +158,17 @@ $builder = fresh_builder();
 AI_Generator::apply_messages_to_prompt_builder( $builder, $messages );
 AI_Generator::apply_settings_to_prompt_builder( $builder, 0.7, 321, $context );
 check( 3 === count( $builder->calls ), 'Existing public helpers delegate to the adapter.' );
+
+$builder = fresh_builder();
+$builder->result = new class() {
+    public function toText() { return 'Alt text for the fixture'; }
+    public function getProviderMetadata() { return new class() { public function getId() { return 'fixture-provider'; } }; }
+    public function getModelMetadata() { return new class() { public function getId() { return 'fixture-model'; } }; }
+};
+$image = 'data:image/png;base64,fixture';
+$draft = AI_Client_Adapter::generate_with_metadata( $messages, null, 100, $context, $image );
+check( [ 'text' => 'Alt text for the fixture', 'provider' => 'fixture-provider', 'model' => 'fixture-model' ] === $draft, 'Draft attribution comes from the provider result.' );
+check( in_array( [ 'with_file', [ $image ] ], $builder->calls, true ), 'Draft image is passed to the core prompt.' );
 
 echo "PASS adapter contracts ({$checks} assertions)\n";
 passthru( escapeshellarg( PHP_BINARY ) . ' ' . escapeshellarg( __FILE__ ) . ' missing-core', $status );

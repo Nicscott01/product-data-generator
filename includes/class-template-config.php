@@ -48,6 +48,7 @@ class Template_Config {
             ],
             'output_format' => 'html',
             'auto_save' => false,
+            'draft_mode' => false,
             'field_mapping' => [],
         ];
 
@@ -171,7 +172,11 @@ class Template_Config {
      * @return bool
      */
     public function should_auto_save() {
-        return (bool) $this->get( 'auto_save', false );
+        return ! $this->should_use_drafts() && (bool) $this->get( 'auto_save', false );
+    }
+
+    public function should_use_drafts() {
+        return Settings::is_draft_mode() || (bool) $this->get( 'draft_mode', false ) || Draft_Fields::IMAGE_TEMPLATE === $this->get_template_id();
     }
 
     /**

@@ -10,6 +10,10 @@
 namespace ProductDataGenerator\Queue;
 
 use ProductDataGenerator\AI_Client_Adapter;
+use ProductDataGenerator\Draft_Fields;
+use ProductDataGenerator\Draft_Store;
+use ProductDataGenerator\Drafts;
+use ProductDataGenerator\Settings;
 use ProductDataGenerator\Template_Registry;
 
 defined( 'ABSPATH' ) || exit;
@@ -20,6 +24,7 @@ class Queue_Processor {
     const HOOK_PROCESS_PRODUCT = 'pdg_process_queue_product';
     const HOOK_RECONCILE_QUEUE = 'pdg_reconcile_queue';
     const RECONCILIATION_DELAY = 10;
+    private const DRAFT_RATE_OPTION = 'pdg_draft_queue_not_before';
     
     /**
      * Initialize the processor
@@ -27,7 +32,7 @@ class Queue_Processor {
     public static function init() {
         // Register Action Scheduler hooks
         add_action( self::HOOK_PROCESS_BATCH, [ __CLASS__, 'process_batch' ], 10, 1 );
-        add_action( self::HOOK_PROCESS_PRODUCT, [ __CLASS__, 'process_product' ], 10, 3 );
+        add_action( self::HOOK_PROCESS_PRODUCT, [ __CLASS__, 'process_product' ], 10, 4 );
         add_action( self::HOOK_RECONCILE_QUEUE, [ __CLASS__, 'reconcile_queue' ], 10, 1 );
     }
 
@@ -102,29 +107,11 @@ class Queue_Processor {
         $total_generations = 0;
         $preview_products = [];
         $preview_limit = 10;
+        $draft_mode = Settings::is_draft_mode();
 
         foreach ( $product_ids as $index => $product_id ) {
-            $product_generations = [];
-            $generation_meta = get_post_meta( $product_id, '_pdg_generations', true );
-            
-            if ( ! is_array( $generation_meta ) ) {
-                $generation_meta = [];
-            }
-
-            foreach ( $enabled_templates as $template_id => $config ) {
-                $skip_if_generated = isset( $config['skip_if_generated'] ) && $config['skip_if_generated'];
-                
-                // Check if this specific template should be skipped for this product
-                if ( $skip_if_generated && isset( $generation_meta[ $template_id ] ) ) {
-                    continue; // Skip this template for this product
-                }
-
-                $total_generations++;
-                
-                if ( $index < $preview_limit ) {
-                    $product_generations[] = $template_id;
-                }
-            }
+            $product_generations = self::work_for_product( $product_id, $enabled_templates, $draft_mode );
+            $total_generations += count( $product_generations );
 
             // Add to preview
             if ( $index < $preview_limit ) {
@@ -222,22 +209,10 @@ class Queue_Processor {
 
         // Calculate total work items accounting for skip logic
         $work_items = [];
+        $draft_mode = Settings::is_draft_mode();
         
         foreach ( $product_ids as $product_id ) {
-            $generation_meta = get_post_meta( $product_id, '_pdg_generations', true );
-            
-            if ( ! is_array( $generation_meta ) ) {
-                $generation_meta = [];
-            }
-
-            foreach ( $enabled_templates as $template_id => $config ) {
-                $skip_if_generated = isset( $config['skip_if_generated'] ) && $config['skip_if_generated'];
-                
-                // Check if this specific template should be skipped for this product
-                if ( $skip_if_generated && isset( $generation_meta[ $template_id ] ) ) {
-                    continue;
-                }
-
+            foreach ( self::work_for_product( $product_id, $enabled_templates, $draft_mode ) as $template_id ) {
                 $work_items[] = [
                     'product_id'  => $product_id,
                     'template_id' => $template_id,
@@ -264,6 +239,7 @@ class Queue_Processor {
         update_post_meta( $queue_id, '_pdg_work_items', $work_items );
         update_post_meta( $queue_id, '_pdg_product_states', self::build_product_states( $work_items ) );
         update_post_meta( $queue_id, '_pdg_run_token', $run_token );
+        update_post_meta( $queue_id, '_pdg_draft_run', $draft_mode );
         update_post_meta( $queue_id, '_pdg_results', [] );
 
         if ( function_exists( 'as_unschedule_all_actions' ) ) {
@@ -286,6 +262,43 @@ class Queue_Processor {
         do_action( 'product_data_generator_queue_started', $queue_id, count( $work_items ) );
 
         return true;
+    }
+
+    private static function work_for_product( $product_id, array $templates, $draft_mode ) {
+        $work = [];
+        if ( ! $draft_mode ) {
+            $generation_meta = get_post_meta( $product_id, '_pdg_generations', true );
+            $generation_meta = is_array( $generation_meta ) ? $generation_meta : [];
+            foreach ( $templates as $id => $config ) {
+                if ( Draft_Fields::IMAGE_TEMPLATE !== $id && ( empty( $config['skip_if_generated'] ) || ! isset( $generation_meta[ $id ] ) ) ) {
+                    $work[] = $id;
+                }
+            }
+            return $work;
+        }
+
+        $product = Drafts::product( $product_id );
+        if ( ! $product ) {
+            return [];
+        }
+        foreach ( array_intersect( array_keys( $templates ), Drafts::available_templates() ) as $id ) {
+            // Schedule each image separately so galleries follow the same rate limit.
+            $attachments = Draft_Fields::IMAGE_TEMPLATE === $id ? Draft_Fields::image_ids( $product ) : [ null ];
+            foreach ( $attachments as $attachment_id ) {
+                if ( Drafts::needs_generation( $product, $id, $attachment_id ) ) {
+                    $work[] = Draft_Fields::target_key( $id, $attachment_id );
+                }
+            }
+        }
+        return $work;
+    }
+
+    private static function is_draft_run( $queue_id ) {
+        return Settings::is_draft_mode() || (bool) get_post_meta( $queue_id, '_pdg_draft_run', true );
+    }
+
+    private static function draft_delay( $queue_id ) {
+        return max( 5, (int) get_post_meta( $queue_id, '_pdg_delay', true ) );
     }
 
     /**
@@ -326,20 +339,15 @@ class Queue_Processor {
      *
      * @param int $queue_id Queue post ID
      */
-    private static function schedule_next_batch( $queue_id ) {
-        $batch_size = get_post_meta( $queue_id, '_pdg_batch_size', true );
+    private static function schedule_next_batch( $queue_id, $after = 0 ) {
         $delay = get_post_meta( $queue_id, '_pdg_delay', true );
-        
-        if ( empty( $batch_size ) ) {
-            $batch_size = 5;
-        }
         if ( empty( $delay ) ) {
             $delay = 2;
         }
 
         // Schedule batch processing
         as_schedule_single_action(
-            time() + $delay,
+            time() + max( $delay, $after ),
             self::HOOK_PROCESS_BATCH,
             [ $queue_id ],
             'pdg_queue_' . $queue_id
@@ -360,7 +368,6 @@ class Queue_Processor {
 
         $work_items = get_post_meta( $queue_id, '_pdg_work_items', true );
         $batch_size = get_post_meta( $queue_id, '_pdg_batch_size', true );
-        $template_config = get_post_meta( $queue_id, '_pdg_template_config', true );
 
         if ( ! is_array( $work_items ) || empty( $work_items ) ) {
             self::schedule_queue_reconciliation( $queue_id );
@@ -373,19 +380,14 @@ class Queue_Processor {
 
         // Get next batch
         $batch = array_slice( $work_items, 0, $batch_size );
+        $is_draft = self::is_draft_run( $queue_id );
+        $spacing = $is_draft ? self::draft_delay( $queue_id ) : 1;
+        $draft_run_token = $is_draft ? (string) get_post_meta( $queue_id, '_pdg_run_token', true ) : null;
         
         // Schedule individual product processing
         foreach ( $batch as $index => $item ) {
-            $product_id = $item['product_id'];
-            $template_id = $item['template_id'];
-            $config = isset( $template_config[ $template_id ] ) ? $template_config[ $template_id ] : [];
-
-            // Schedule with slight delay between items to avoid overwhelming the system
-            as_schedule_single_action(
-                time() + ( $index * 1 ), // 1 second between items
-                self::HOOK_PROCESS_PRODUCT,
-                [ $queue_id, $product_id, $template_id ],
-                'pdg_queue_' . $queue_id
+            self::schedule_product_processing(
+                $queue_id, $item['product_id'], $item['template_id'], time() + $index * $spacing, $draft_run_token
             );
         }
 
@@ -395,7 +397,7 @@ class Queue_Processor {
 
         // Schedule next batch if there's more work
         if ( ! empty( $remaining ) ) {
-            self::schedule_next_batch( $queue_id );
+            self::schedule_next_batch( $queue_id, $is_draft ? count( $batch ) * $spacing : 0 );
         } else {
             /*
              * The final batch has been dispatched, but its individual product
@@ -403,7 +405,7 @@ class Queue_Processor {
              * they finish instead of relying on concurrent workers to update
              * the same progress meta record without losing an increment.
              */
-            self::schedule_queue_reconciliation( $queue_id, count( $batch ) + self::RECONCILIATION_DELAY );
+            self::schedule_queue_reconciliation( $queue_id, count( $batch ) * $spacing + self::RECONCILIATION_DELAY );
         }
     }
 
@@ -414,17 +416,15 @@ class Queue_Processor {
      * @param int $product_id Product ID
      * @param string $template_id Template ID
      */
-    public static function process_product( $queue_id, $product_id, $template_id ) {
+    public static function process_product( $queue_id, $product_id, $template_id, $draft_run_token = null ) {
         $queue = get_post( $queue_id );
         
         if ( ! $queue || $queue->post_status !== 'pdg_processing' ) {
             return; // Queue was paused or deleted
         }
-
-        // Update current product in progress
-        $progress = get_post_meta( $queue_id, '_pdg_progress', true );
-        $progress['current_product_id'] = $product_id;
-        update_post_meta( $queue_id, '_pdg_progress', $progress );
+        if ( null !== $draft_run_token && $draft_run_token !== get_post_meta( $queue_id, '_pdg_run_token', true ) ) {
+            return;
+        }
 
         // Get template config
         $template_config = get_post_meta( $queue_id, '_pdg_template_config', true );
@@ -439,6 +439,18 @@ class Queue_Processor {
                 'generate_content' => true,
             ];
         }
+
+        if ( null !== $draft_run_token || self::is_draft_run( $queue_id ) ) {
+            // Pin an existing run too if draft mode was enabled after it started.
+            update_post_meta( $queue_id, '_pdg_draft_run', true );
+            self::process_draft( $queue_id, $product_id, $template_id, $template_config, $task_options );
+            return;
+        }
+
+        // Update current product in progress.
+        $progress = get_post_meta( $queue_id, '_pdg_progress', true );
+        $progress['current_product_id'] = $product_id;
+        update_post_meta( $queue_id, '_pdg_progress', $progress );
 
         $product_state = self::get_product_state( $queue_id, $product_id );
 
@@ -557,6 +569,64 @@ class Queue_Processor {
         }
     }
 
+    private static function process_draft( $queue_id, $product_id, $work_id, $template_config, array $task_options ) {
+        $product = Drafts::product( $product_id );
+        if ( ! $product ) {
+            self::log_result( $queue_id, $product_id, $work_id, false, __( 'Product not found', 'product-data-generator' ) );
+            return;
+        }
+        $parts = explode( ':', $work_id, 2 );
+        $template = $parts[0];
+        $attachment_id = isset( $parts[1] ) ? (int) $parts[1] : null;
+
+        $retry_at = Draft_Store::locked( [ 'draft_bulk_worker' ], function() use ( $queue_id, $product, $work_id, $template_config, $task_options, $template, $attachment_id ) {
+            $product_id = $product->get_id();
+            if ( empty( $task_options['generate_content'] ) || ! Drafts::needs_generation( $product, $template, $attachment_id ) ) {
+                self::log_result( $queue_id, $product_id, $work_id, true, __( 'Skipped (no draft needs generation)', 'product-data-generator' ), true );
+                return 0;
+            }
+
+            $now = time();
+            wp_cache_delete( self::DRAFT_RATE_OPTION, 'options' );
+            wp_cache_delete( 'notoptions', 'options' );
+            $next_slot = (int) get_option( self::DRAFT_RATE_OPTION, 0 );
+            if ( $next_slot > $now ) {
+                return $next_slot;
+            }
+            update_option( self::DRAFT_RATE_OPTION, $now + self::draft_delay( $queue_id ), false );
+
+            $progress = get_post_meta( $queue_id, '_pdg_progress', true );
+            $progress['current_product_id'] = $product_id;
+            update_post_meta( $queue_id, '_pdg_progress', $progress );
+
+            $temperature = (float) ( $template_config[ $template ]['temperature'] ?? 0.7 );
+            $drafts = Drafts::generate_for_template( $product, $template, '', [
+                'source' => 'queue',
+                'queue_id' => $queue_id,
+                'only_needed' => true,
+                'attachment_id' => $attachment_id,
+                'temperature' => max( 0, min( 2, $temperature ) ),
+                'max_tokens' => 2000,
+            ] );
+            if ( is_wp_error( $drafts ) ) {
+                if ( in_array( $drafts->get_error_code(), [ 'pdg_draft_busy', 'pdg_draft_changed' ], true ) ) {
+                    return $now + self::draft_delay( $queue_id );
+                }
+                self::log_result( $queue_id, $product_id, $work_id, false, $drafts->get_error_message() );
+            } else {
+                self::log_result( $queue_id, $product_id, $work_id, true, __( 'Drafts ready for review', 'product-data-generator' ), ! $drafts );
+            }
+            return 0;
+        } );
+
+        if ( is_wp_error( $retry_at ) || $retry_at > 0 ) {
+            $when = is_wp_error( $retry_at ) ? time() + self::draft_delay( $queue_id ) : max( time() + 1, $retry_at );
+            self::schedule_product_processing(
+                $queue_id, $product_id, $work_id, $when, (string) get_post_meta( $queue_id, '_pdg_run_token', true )
+            );
+        }
+    }
+
     /**
      * Acquire an atomic per-product pre-task lock.
      *
@@ -608,10 +678,18 @@ class Queue_Processor {
      * @param string $template_id Template ID.
      */
     private static function reschedule_product_processing( $queue_id, $product_id, $template_id ) {
+        self::schedule_product_processing( $queue_id, $product_id, $template_id, time() + 10 );
+    }
+
+    private static function schedule_product_processing( $queue_id, $product_id, $template_id, $when, $draft_run_token = null ) {
+        $args = [ $queue_id, $product_id, $template_id ];
+        if ( null !== $draft_run_token ) {
+            $args[] = $draft_run_token;
+        }
         as_schedule_single_action(
-            time() + 10,
+            $when,
             self::HOOK_PROCESS_PRODUCT,
-            [ $queue_id, $product_id, $template_id ],
+            $args,
             'pdg_queue_' . $queue_id
         );
     }
@@ -1151,6 +1229,10 @@ class Queue_Processor {
      * @return true|\WP_Error
      */
     private static function apply_post_actions( $queue_id, $product_id ) {
+        if ( self::is_draft_run( $queue_id ) ) {
+            return true;
+        }
+
         $post_actions = get_post_meta( $queue_id, '_pdg_post_actions', true );
 
         if ( ! is_array( $post_actions ) ) {

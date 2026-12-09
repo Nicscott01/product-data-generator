@@ -24,6 +24,8 @@ class REST_API {
      * Register REST API routes
      */
     public static function register_routes() {
+        Draft_REST_API::register_routes();
+
         // Get product data endpoint
         register_rest_route( 'product-data-generator/v1', '/product/(?P<id>\d+)', [
             'methods' => 'GET',
@@ -184,7 +186,10 @@ class REST_API {
      * @return \WP_REST_Response|\WP_Error
      */
     public static function generate_content( $request ) {
-        $product_id = $request->get_param( 'id' );
+        $product_id = (int) $request->get_url_params()['id'];
+        if ( Settings::is_draft_mode() && ! current_user_can( 'edit_post', $product_id ) ) {
+            return new \WP_Error( 'pdg_product_edit_forbidden', __( 'You cannot edit this product.', 'product-data-generator' ), [ 'status' => 403 ] );
+        }
         $template_id = $request->get_param( 'template' );
         $auto_save = $request->get_param( 'auto_save' );
 

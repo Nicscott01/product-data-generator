@@ -49,6 +49,12 @@ class Admin_UI {
     public static function render_metabox( $post ) {
         // Get all registered templates
         $templates = Template_Registry::get_all();
+        $draft_mode = Settings::is_draft_mode();
+        if ( $draft_mode ) {
+            $templates = array_intersect_key( $templates, array_flip( Drafts::available_templates() ) );
+        } else {
+            unset( $templates[ Draft_Fields::IMAGE_TEMPLATE ] );
+        }
 
         if ( empty( $templates ) ) {
             echo '<p>' . esc_html__( 'No templates available.', 'product-data-generator' ) . '</p>';
@@ -66,7 +72,9 @@ class Admin_UI {
         ?>
         <div class="pdg-metabox">
             <p class="description">
-                <?php esc_html_e( 'Generate AI-powered content for this product using the templates below.', 'product-data-generator' ); ?>
+                <?php echo esc_html( $draft_mode
+                    ? __( 'Generated content is saved as drafts for review.', 'product-data-generator' )
+                    : __( 'Generate AI-powered content for this product using the templates below.', 'product-data-generator' ) ); ?>
             </p>
 
             <?php foreach ( $templates as $template ) : 
@@ -234,6 +242,17 @@ class Admin_UI {
             wp_send_json_error( [ 'message' => __( 'Product not found.', 'product-data-generator' ) ] );
         }
 
+        if ( Settings::is_draft_mode() || Draft_Fields::IMAGE_TEMPLATE === $template_id ) {
+            if ( ! Drafts::product( $product_id ) ) {
+                wp_send_json_error( [ 'message' => Drafts::product_not_found()->get_error_message() ] );
+            }
+            $drafts = Drafts::generate_for_template( $product, $template_id, '', [ 'source' => 'admin_ajax', 'max_tokens' => 2000 ] );
+            if ( is_wp_error( $drafts ) ) {
+                wp_send_json_error( [ 'message' => $drafts->get_error_message() ] );
+            }
+            wp_send_json_success( [ 'draft_mode' => true, 'drafts' => $drafts ] );
+        }
+
         try {
             // Set the product on the template
             $template->set_product( $product );
@@ -302,6 +321,10 @@ class Admin_UI {
      * @param \WP_Post $post Post object
      */
     public static function add_generate_buttons( $post ) {
+        if ( Settings::is_draft_mode() ) {
+            return;
+        }
+
         // Only on product edit screen
         if ( $post->post_type !== 'product' ) {
             return;
@@ -505,6 +528,8 @@ class Admin_UI {
             'i18n' => [
                 'generating' => __( 'Generating...', 'product-data-generator' ),
                 'success' => __( 'Content generated successfully!', 'product-data-generator' ),
+                'draftSaved' => __( 'Drafts saved for review.', 'product-data-generator' ),
+                'noDrafts' => __( 'No drafts generated.', 'product-data-generator' ),
                 'error' => __( 'Error generating content', 'product-data-generator' ),
                 'confirmApply' => __( 'This will replace existing content. Continue?', 'product-data-generator' ),
             ],

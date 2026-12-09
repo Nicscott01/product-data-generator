@@ -10,6 +10,7 @@
 namespace ProductDataGenerator\Templates;
 
 use ProductDataGenerator\Template;
+use ProductDataGenerator\SEO_Fields;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -40,11 +41,7 @@ class Product_SEO_Template extends Template {
             
             // Get existing SEO data
             $product_id = $this->product->get_id();
-            $data['seo'] = [
-                'meta_title' => get_post_meta( $product_id, '_yoast_wpseo_title', true ),
-                'meta_description' => get_post_meta( $product_id, '_yoast_wpseo_metadesc', true ),
-                'focus_keyword' => get_post_meta( $product_id, '_yoast_wpseo_focuskw', true ),
-            ];
+            $data['seo'] = SEO_Fields::read( $product_id );
 
             // Get competitor data if available
             $competitors = get_post_meta( $product_id, '_competitor_products', true );
@@ -81,6 +78,11 @@ class Product_SEO_Template extends Template {
      * @return string
      */
     protected function build_system_prompt() {
+        if ( ! empty( $this->context['pdg_draft_seo_fields'] ) ) {
+            $prompt = 'You write search metadata for WooCommerce products using the product facts provided. Return only a JSON object with the requested keys and plain-text values. Use a descriptive title around 60 characters, a helpful description around 155 characters, and a specific focus keyword when requested.';
+            return apply_filters( 'product_data_generator_seo_system_prompt', $prompt, $this );
+        }
+
         $prompt = "You are an expert SEO copywriter and e-commerce specialist. ";
         $prompt .= "Your task is to create product content that is highly optimized for search engines while remaining engaging for human readers. ";
         $prompt .= "Focus on:\n";
@@ -109,6 +111,12 @@ class Product_SEO_Template extends Template {
      */
     protected function build_user_prompt() {
         $data = $this->aggregate_product_data();
+
+        if ( ! empty( $this->context['pdg_draft_seo_fields'] ) ) {
+            $prompt = 'Generate these search metadata fields: ' . implode( ', ', $this->context['pdg_draft_seo_fields'] ) . ".\n";
+            $prompt .= wp_json_encode( array_intersect_key( $data, array_flip( [ 'name', 'categories', 'attributes', 'description', 'short_description', 'seo', 'target_keywords' ] ) ) );
+            return apply_filters( 'product_data_generator_seo_user_prompt', $prompt, $data, $this );
+        }
         
         $prompt = "Create SEO-optimized product content for:\n\n";
         

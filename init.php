@@ -48,6 +48,8 @@ add_action( 'init', [ Template_Registry::class, 'init' ], 10 );
 
 // Initialize REST API.
 add_action( 'init', [ REST_API::class, 'init' ], 10 );
+add_action( 'init', [ Draft_REST_API::class, 'register_role' ], 10 );
+add_action( 'deleted_post', [ Draft_Store::class, 'delete_for_product' ], 10, 2 );
 
 // Initialize Settings.
 add_action( 'init', [ Settings::class, 'init' ], 10 );

@@ -25,6 +25,9 @@ class Settings {
     public static function init() {
         add_action( 'admin_menu', [ __CLASS__, 'add_settings_page' ] );
         add_action( 'admin_init', [ __CLASS__, 'register_settings' ] );
+        add_filter( 'option_page_capability_' . self::OPTION_GROUP, static function() {
+            return 'manage_woocommerce';
+        } );
     }
 
     /**
@@ -55,6 +58,20 @@ class Settings {
             ]
         );
 
+        add_settings_section(
+            'pdg_generation_section',
+            __( 'Generation', 'product-data-generator' ),
+            '__return_null',
+            'pdg-settings'
+        );
+        add_settings_field(
+            'draft_mode',
+            __( 'Require draft review', 'product-data-generator' ),
+            [ __CLASS__, 'render_draft_mode_field' ],
+            'pdg-settings',
+            'pdg_generation_section'
+        );
+
         // Brand Voice Section
         add_settings_section(
             'pdg_brand_voice_section',
@@ -80,6 +97,7 @@ class Settings {
     public static function get_default_settings() {
         return [
             'brand_voice' => '',
+            'draft_mode' => false,
         ];
     }
 
@@ -102,13 +120,23 @@ class Settings {
      * @return array
      */
     public static function sanitize_settings( $input ) {
-        $sanitized = [];
+        return [
+            'brand_voice' => isset( $input['brand_voice'] ) ? wp_kses_post( $input['brand_voice'] ) : '',
+            'draft_mode' => ! empty( $input['draft_mode'] ),
+        ];
+    }
 
-        if ( isset( $input['brand_voice'] ) ) {
-            $sanitized['brand_voice'] = wp_kses_post( $input['brand_voice'] );
-        }
+    public static function is_draft_mode() {
+        return (bool) self::get( 'draft_mode', false );
+    }
 
-        return $sanitized;
+    public static function render_draft_mode_field() {
+        ?>
+        <label for="pdg_draft_mode">
+            <input type="checkbox" id="pdg_draft_mode" name="pdg_settings[draft_mode]" value="1" <?php checked( self::is_draft_mode() ); ?>>
+            <?php esc_html_e( 'Save generated content as drafts for review through the draft REST API.', 'product-data-generator' ); ?>
+        </label>
+        <?php
     }
 
     /**
@@ -137,7 +165,7 @@ class Settings {
             placeholder="<?php echo esc_attr( self::get_brand_voice_placeholder() ); ?>"
         ><?php echo esc_textarea( $value ); ?></textarea>
         <p class="description">
-            <?php esc_html_e( 'Describe your bookstore\'s personality, tone, and writing style. Be specific about what makes your voice unique.', 'product-data-generator' ); ?>
+            <?php esc_html_e( 'Describe your store\'s personality, tone, and writing style. Be specific about what makes your voice unique.', 'product-data-generator' ); ?>
         </p>
         
         <details style="margin-top: 15px;">

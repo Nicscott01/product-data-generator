@@ -64,15 +64,16 @@ class AI_Generator {
 
         // Get template
         $template_id = $this->config->get_template_id();
-        $this->template = Template_Registry::get( $template_id );
+        $registered = Template_Registry::get( $template_id );
 
-        if ( ! $this->template ) {
+        if ( ! $registered ) {
             $this->setup_error = new \WP_Error(
                 'template_not_found',
                 sprintf( __( 'Template "%s" not found.', 'product-data-generator' ), $template_id )
             );
             return;
         }
+        $this->template = clone $registered;
 
         // Get product
         $product_id = $this->config->get_product_id();
@@ -110,6 +111,26 @@ class AI_Generator {
         // Check for setup errors
         if ( $this->setup_error ) {
             return $this->setup_error;
+        }
+
+        if ( $this->config->should_use_drafts() ) {
+            if ( ! $this->product || ! Drafts::product( $this->product->get_id() ) ) {
+                return Drafts::product_not_found();
+            }
+            $settings = $this->config->get_ai_settings();
+            $drafts = Drafts::generate_for_template(
+                $this->product,
+                $this->config->get_template_id(),
+                (string) $this->config->get( 'instruction', '' ),
+                [
+                    'source' => 'generator',
+                    'context' => $this->config->get_context(),
+                    'temperature' => (float) ( $settings['temperature'] ?? 0.7 ),
+                    'max_tokens' => (int) ( $settings['max_tokens'] ?? 1000 ),
+                    'output_format' => $this->config->get_output_format(),
+                ]
+            );
+            return is_wp_error( $drafts ) ? $drafts : [ 'draft_mode' => true, 'drafts' => $drafts ];
         }
 
         /**
@@ -266,6 +287,14 @@ class AI_Generator {
      * @return bool|\WP_Error
      */
     public function save( $content ) {
+        if ( $this->config->should_use_drafts() ) {
+            return new \WP_Error(
+                'pdg_draft_approval_required',
+                __( 'Generated content must be approved through the draft review API.', 'product-data-generator' ),
+                [ 'status' => 409 ]
+            );
+        }
+
         if ( ! $this->product ) {
             return new \WP_Error(
                 'no_product',

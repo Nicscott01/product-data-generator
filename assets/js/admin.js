@@ -52,6 +52,13 @@
                 },
                 success: function(response) {
                     if (response.success) {
+                        if (response.data.draft_mode) {
+                            const message = response.data.drafts.length
+                                ? pdgAdmin.i18n.draftSaved
+                                : pdgAdmin.i18n.noDrafts;
+                            $status.addClass('success').text(message);
+                            return;
+                        }
                         // Check if this is an auto-apply template (custom templates that handle their own saving)
                         const autoApplyTemplates = pdgAdmin.autoApplyTemplates || [];
                         

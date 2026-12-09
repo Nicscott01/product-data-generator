@@ -63,7 +63,7 @@ function pdg_run_queue( $queue_id ) {
 
 $mode = $GLOBALS['pdg_test_mode'];
 $is_success = in_array( $mode, [ 'success', 'unavailable-preference' ], true );
-pdg_check( '7.1' === get_bloginfo( 'version' ), 'Tests use unmodified WordPress 7.1.' );
+pdg_check( 1 === preg_match( '/^7\.1(?:\.\d+)?$/', get_bloginfo( 'version' ) ), 'Tests use a WordPress 7.1 release.' );
 pdg_check( '0.1.0' === PRODUCT_DATA_GENERATOR_VERSION, 'Updated plugin bootstrapped.' );
 pdg_check( function_exists( 'wp_ai_client_prompt' ) && class_exists( 'WP_AI_Client_HTTP_Client' ), 'Core HTTP adapter declaration loads.' );
 $request_parameter = ( new ReflectionMethod( 'WP_AI_Client_HTTP_Client', 'sendRequestWithOptions' ) )->getParameters()[0];

@@ -2,6 +2,45 @@
 
 This guide shows how other plugins can extend the Product Data Generator to add custom templates.
 
+## Matcher integration
+
+The `draft_mode` template config lets a PHP caller opt in on a site that uses
+auto-save. The site-wide **Require draft review** setting takes precedence over
+both `draft_mode` and `auto_save` in a caller's configuration.
+
+```php
+$result = ProductDataGenerator\generate_product_content(
+    $product_id,
+    'product_description',
+    [
+        'draft_mode' => true,
+        'instruction' => 'Mention the hand-hammered finish.',
+    ]
+);
+if ( ! is_wp_error( $result ) ) {
+    $drafts = $result['drafts'];
+}
+```
+
+Draft generation returns `draft_mode: true` and a `drafts` array. Reviewable
+templates are `product_description`, `product_short_description`,
+`product_seo`, and `product_image_alt`. Drafts use the usual template prompt
+filters and core AI model preferences. Legacy auto-save hooks run in auto-save mode.
+
+Use `product_data_generator_brand_voice` to adjust the site's saved style guide
+for a template or product. The filter receives the guide, the template, and the
+product. The resulting guide is added to each template's system prompt.
+
+```php
+add_filter( 'product_data_generator_brand_voice', function( $voice, $template, $product ) {
+    return trim( $voice . "\nKeep product claims grounded in the supplied details." );
+}, 10, 3 );
+```
+
+Grant `pdg_review_drafts` to a designated account or assign the built-in
+`pdg_draft_reviewer` role. The [Matcher REST contract](docs/MATCHER_INTEGRATION.md#rest-contract)
+covers authentication, response fields, and stale approvals.
+
 ## Overview
 
 The Product Data Generator uses an extensible architecture that allows other plugins to:
@@ -443,10 +482,13 @@ For each template, the metabox shows:
 
 ### Default Template Behavior
 
-Built-in templates automatically apply content to the appropriate fields:
+In auto-save mode, built-in templates apply content to these fields:
 - `product_description` → Product description field
 - `product_short_description` → Short description field
-- `product_seo` → Yoast/RankMath SEO fields (if installed)
+- `product_seo` → Rank Math or Yoast SEO fields when the response contains SEO JSON
+
+With draft review enabled, the metabox saves reviewable fields as drafts and
+displays their generation status. Approve them through the Matcher API.
 
 ### Custom Template Handling
 
