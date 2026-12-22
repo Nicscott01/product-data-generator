@@ -58,7 +58,6 @@ In the **Generation Settings** metabox:
 
 - **Batch Size**: Number of products to process at once (default: 5)
 - **Delay Between Batches**: Seconds to wait between batches (default: 2)
-- **Retry Failed**: Attempt to regenerate failed items (future feature)
 
 ### Preview & Start
 
@@ -302,7 +301,6 @@ AI API calls are made sequentially with delays:
 
 - Concurrent queue support (multiple queues)
 - Email notifications
-- Retry failed generations automatically
 - Export results to CSV
 - Schedule queues for later execution
 - Template dependencies (generate A before B)

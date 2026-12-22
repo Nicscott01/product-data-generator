@@ -18,6 +18,7 @@ class Needs_Attention_Admin {
     public static function init() {
         add_filter( 'views_edit-product', [ __CLASS__, 'add_view' ] );
         add_action( 'pre_get_posts', [ __CLASS__, 'filter_products' ] );
+        add_action( 'restrict_manage_posts', [ __CLASS__, 'keep_view_on_search' ] );
         add_filter( 'display_post_states', [ __CLASS__, 'post_states' ], 10, 2 );
         add_filter( 'post_row_actions', [ __CLASS__, 'row_actions' ], 10, 2 );
         add_action( 'admin_post_' . self::RETRY_ACTION, [ __CLASS__, 'retry' ] );
@@ -43,6 +44,13 @@ class Needs_Attention_Admin {
             $meta_query = (array) $query->get( 'meta_query' );
             $meta_query[] = [ 'key' => Failure_Tracker::FLAG, 'compare' => 'EXISTS' ];
             $query->set( 'meta_query', $meta_query );
+        }
+    }
+
+    /** The list's search and filter form would otherwise drop the view. */
+    public static function keep_view_on_search( $post_type ) {
+        if ( 'product' === $post_type && isset( $_GET[ self::QUERY_VAR ] ) ) {
+            echo '<input type="hidden" name="' . esc_attr( self::QUERY_VAR ) . '" value="1">';
         }
     }
 

@@ -47,7 +47,6 @@ A complete bulk generation queue system for the Product Data Generator plugin th
 **Queue Options:**
 - Batch size (products per batch)
 - Delay between batches (seconds)
-- Retry failed (future feature toggle)
 
 **Preview & Start:**
 - Preview button shows:
@@ -180,7 +179,6 @@ do_action( 'product_data_generator_item_processed', $queue_id, $product_id, $tem
 
 - Concurrent queue support
 - Email notifications
-- Auto-retry failed items
 - CSV export of results
 - Scheduled execution
 - Template dependencies

@@ -118,6 +118,11 @@ try {
     // Journey 2: listed with a reason; retry and an editor save clear it.
     retry_check( [ $bad ] === retry_listed(), 'Set-aside book is under Needs attention.' );
     retry_check( false !== strpos( retry_reason( $bad ), 'Failed 3 times: ' ) && false !== strpos( retry_reason( $bad ), 'HTTP 429' ), 'Reason shows the last error.' );
+    $_GET['pdg_needs_attention'] = '1';
+    ob_start();
+    do_action( 'restrict_manage_posts', 'product', 'top' );
+    retry_check( false !== strpos( ob_get_clean(), 'name="pdg_needs_attention"' ), 'Searching stays inside Needs attention.' );
+    unset( $_GET['pdg_needs_attention'] );
     ob_start();
     ProductDataGenerator\Queue\Needs_Attention_Admin::render_metabox();
     $box = ob_get_clean();
