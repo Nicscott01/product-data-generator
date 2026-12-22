@@ -11,6 +11,9 @@ defined( 'ABSPATH' ) || exit;
 
 class AI_Client_Adapter {
 
+    /** Smallest output limit for Claude 5+ models, whose thinking counts against it. */
+    const THINKING_MIN_MAX_TOKENS = 4000;
+
     /**
      * Generate text using the site's configured providers.
      *
@@ -116,16 +119,20 @@ class AI_Client_Adapter {
      * @param array      $context Request context.
      */
     public static function apply_settings_to_prompt_builder( $prompt_builder, $temperature = null, $max_tokens = null, array $context = [] ) {
-        self::apply_model_preferences_to_prompt_builder( $prompt_builder, $context );
+        $preferences = self::apply_model_preferences_to_prompt_builder( $prompt_builder, $context );
+        $is_claude_5 = self::uses_anthropic_claude_5_or_later( $preferences );
 
         if ( null !== $max_tokens ) {
-            $prompt_builder->using_max_tokens( (int) $max_tokens );
+            $max_tokens = (int) $max_tokens;
+            $prompt_builder->using_max_tokens( $is_claude_5 ? max( $max_tokens, self::THINKING_MIN_MAX_TOKENS ) : $max_tokens );
         }
 
         /**
          * Filter whether Product Data Generator sends temperature to the AI client.
          *
          * Default false avoids models that now reject `temperature` as deprecated.
+         * It is never sent when the expected model (the first preference, or
+         * core's own pick without one) is Anthropic's Claude 5 or later: core would skip that preference for an older model that accepts it.
          *
          * @param bool       $send_temperature Whether to send temperature.
          * @param float|null $temperature Temperature value.
@@ -133,9 +140,51 @@ class AI_Client_Adapter {
          */
         $send_temperature = (bool) apply_filters( 'product_data_generator_send_temperature', false, $temperature, $context );
 
-        if ( $send_temperature && null !== $temperature ) {
+        if ( $send_temperature && null !== $temperature && ! $is_claude_5 ) {
             $prompt_builder->using_temperature( (float) $temperature );
         }
+    }
+
+    /**
+     * Whether the expected model is Anthropic's Claude 5 generation or later.
+     * Without a preference that is core's own pick, which follows each new
+     * release. With preferences only the first is classified. Other providers
+     * keep the requested token limit and temperature.
+     */
+    private static function uses_anthropic_claude_5_or_later( array $preferences ) {
+        if ( ! class_exists( '\\WordPress\\AiClient\\AiClient' ) ) {
+            return false;
+        }
+
+        try {
+            $registry = \WordPress\AiClient\AiClient::defaultRegistry();
+
+            if ( empty( $preferences ) ) {
+                $available = $registry->findModelsMetadataForSupport(
+                    new \WordPress\AiClient\Providers\Models\DTO\ModelRequirements(
+                        [ \WordPress\AiClient\Providers\Models\Enums\CapabilityEnum::textGeneration() ],
+                        []
+                    )
+                );
+                if ( empty( $available ) ) {
+                    return false;
+                }
+                $provider = $available[0]->getProvider()->getId();
+                $model    = $available[0]->getModels()[0]->getId();
+            } else {
+                $first = reset( $preferences );
+                list( $provider, $model ) = is_array( $first ) ? [ reset( $first ), end( $first ) ] : [ 'anthropic', $first ];
+                if ( 'anthropic' !== $provider || ! $registry->isProviderConfigured( 'anthropic' ) ) {
+                    return false;
+                }
+            }
+        } catch ( \Throwable $e ) {
+            return false; // Keep the requested settings; generation reports the provider error.
+        }
+
+        return 'anthropic' === $provider
+            && is_string( $model )
+            && 1 === preg_match( '/^claude-[a-z]+-(?:[5-9]|[1-9]\d)(?:-|$)/', $model );
     }
 
     /**
@@ -143,6 +192,7 @@ class AI_Client_Adapter {
      *
      * @param object $prompt_builder Prompt builder instance.
      * @param array  $context Request context.
+     * @return array Preferences in priority order.
      */
     private static function apply_model_preferences_to_prompt_builder( $prompt_builder, array $context = [] ) {
         /**
@@ -164,11 +214,11 @@ class AI_Client_Adapter {
             throw new \InvalidArgumentException( 'product_data_generator_model_preferences must return an array of model IDs or provider/model pairs.' );
         }
 
-        if ( empty( $model_preferences ) ) {
-            return;
+        if ( ! empty( $model_preferences ) ) {
+            $prompt_builder->using_model_preference( ...$model_preferences );
         }
 
-        $prompt_builder->using_model_preference( ...$model_preferences );
+        return $model_preferences;
     }
 
 }

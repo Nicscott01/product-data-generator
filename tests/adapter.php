@@ -36,6 +36,29 @@ require dirname( __DIR__ ) . '/includes/class-ai-generator.php';
 use ProductDataGenerator\AI_Client_Adapter;
 use ProductDataGenerator\AI_Generator;
 
+// Stand-ins for core's registry. $auto_model is what core picks without a preference.
+$anthropic_configured = true;
+$auto_model = [ 'anthropic', 'claude-sonnet-5-6' ];
+class Test_Model_Item {
+    private $id;
+    public function __construct( $id ) { $this->id = $id; }
+    public function getId() { return $this->id; }
+}
+class Test_Provider_Models {
+    public function getProvider() { return new Test_Model_Item( $GLOBALS['auto_model'][0] ); }
+    public function getModels() { return [ new Test_Model_Item( $GLOBALS['auto_model'][1] ) ]; }
+}
+class Test_AI_Client {
+    public static function defaultRegistry() { return new self(); }
+    public function isProviderConfigured( $id ) { return 'anthropic' === $id && $GLOBALS['anthropic_configured']; }
+    public function findModelsMetadataForSupport( $requirements ) { return [ new Test_Provider_Models() ]; }
+}
+class Test_Requirements { public function __construct( $capabilities, $options ) {} }
+class Test_Capability { public static function textGeneration() { return new self(); } }
+class_alias( 'Test_AI_Client', 'WordPress\\AiClient\\AiClient' );
+class_alias( 'Test_Requirements', 'WordPress\\AiClient\\Providers\\Models\\DTO\\ModelRequirements' );
+class_alias( 'Test_Capability', 'WordPress\\AiClient\\Providers\\Models\\Enums\\CapabilityEnum' );
+
 $messages = [ [ 'role' => 'system', 'content' => 'System' ], [ 'role' => 'user', 'content' => 'User' ] ];
 $context = [ 'source' => 'queue', 'queue_id' => 19, 'template_id' => 'product_description', 'product_id' => 23 ];
 
@@ -96,10 +119,38 @@ check( 'Generated text' === AI_Client_Adapter::generate_text( $messages, 0.7, 34
 check( [
     [ 'using_system_instruction', [ 'System' ] ],
     [ 'with_text', [ 'User' ] ],
-    [ 'using_max_tokens', [ 345 ] ],
+    [ 'using_max_tokens', [ 4000 ] ],
     [ 'is_supported_for_text_generation', [] ],
     [ 'generate_text', [] ],
-] === $builder->calls, 'Configure messages/tokens before checking support; no default model or temperature.' );
+] === $builder->calls, 'No model pin; a Claude 5 auto selection gets room for thinking; no temperature.' );
+
+// Claude 5+ models think by default, and thinking counts against max_tokens.
+foreach ( [
+    [ [ 'claude-opus-5-6' ], 200, 4000 ],
+    [ [ [ 'anthropic', 'claude-haiku-5-5' ] ], 1000, 4000 ],
+    [ [ 'claude-sonnet-5-6' ], 9000, 9000 ],
+    [ [ 'claude-haiku-4-5-20251001' ], 200, 200 ],
+    [ [ [ 'test-provider', 'test-model' ] ], 200, 200 ],
+    [ [], 200, 4000 ],
+    // Known limitation: only the first preference is classified, so a later Claude 5 model is missed.
+    [ [ 'claude-retired', 'claude-sonnet-5-6' ], 200, 200 ],
+] as list( $preferences, $requested, $sent ) ) {
+    $builder = fresh_builder();
+    $filters['product_data_generator_model_preferences'] = function() use ( $preferences ) { return $preferences; };
+    AI_Client_Adapter::generate_text( $messages, null, $requested );
+    check( in_array( [ 'using_max_tokens', [ $sent ] ], $builder->calls, true ), 'Token limit for ' . json_encode( $preferences ) . ' is ' . $sent );
+}
+
+// Sending temperature would make core skip a Claude 5+ preference for an older model.
+foreach ( [ null, [ 'claude-opus-5-6' ], [ [ 'anthropic', 'claude-sonnet-5' ] ] ] as $preferences ) {
+    $builder = fresh_builder();
+    if ( null !== $preferences ) {
+        $filters['product_data_generator_model_preferences'] = function() use ( $preferences ) { return $preferences; };
+    }
+    $filters['product_data_generator_send_temperature'] = function() { return true; };
+    AI_Client_Adapter::generate_text( $messages, 0.4, 200 );
+    check( ! in_array( 'using_temperature', array_column( $builder->calls, 0 ), true ), 'Claude 5+ preference never gets temperature.' );
+}
 
 $builder = fresh_builder();
 $filters['product_data_generator_model_preferences'] = function( $defaults, $received ) use ( $context ) {
@@ -117,9 +168,43 @@ check( in_array( [ 'using_temperature', [ 0.8 ] ], $builder->calls, true ), 'Opt
 
 $builder = fresh_builder();
 $filters['product_data_generator_send_temperature'] = function() { return true; };
+$filters['product_data_generator_model_preferences'] = function() { return []; };
 AI_Client_Adapter::generate_text( $messages, null, null );
+check( ! in_array( 'using_model_preference', array_column( $builder->calls, 0 ), true ), 'An empty filter result leaves selection to core.' );
 check( ! in_array( 'using_temperature', array_column( $builder->calls, 0 ), true ), 'Null temperature remains omitted after opt-in.' );
 check( ! in_array( 'using_max_tokens', array_column( $builder->calls, 0 ), true ), 'Null maximum tokens omitted.' );
+
+// Without a preference, settings follow the model core would pick.
+foreach ( [
+    [ [ 'anthropic', 'claude-sonnet-6' ], 4000, false ],
+    [ [ 'anthropic', 'claude-sonnet-4-6' ], 200, true ],
+    [ [ 'test-provider', 'claude-sonnet-5-6' ], 200, true ],
+] as list( $selected, $sent, $temperature_sent ) ) {
+    $auto_model = $selected;
+    $builder = fresh_builder();
+    $filters['product_data_generator_send_temperature'] = function() { return true; };
+    AI_Client_Adapter::generate_text( $messages, 0.4, 200 );
+    check( in_array( [ 'using_max_tokens', [ $sent ] ], $builder->calls, true ), 'Auto-selected ' . $selected[1] . ' token limit.' );
+    check( $temperature_sent === in_array( 'using_temperature', array_column( $builder->calls, 0 ), true ), 'Auto-selected ' . $selected[1] . ' temperature.' );
+}
+$auto_model = [ 'anthropic', 'claude-sonnet-5-6' ];
+
+// A site with only another provider keeps its temperature opt-in and token limit.
+$anthropic_configured = false;
+$auto_model = [ 'test-provider', 'test-model' ];
+$builder = fresh_builder();
+$filters['product_data_generator_send_temperature'] = function() { return true; };
+AI_Client_Adapter::generate_text( $messages, 0.4, 200 );
+check( in_array( [ 'using_temperature', [ 0.4 ] ], $builder->calls, true ), 'Non-Anthropic fallback keeps temperature.' );
+check( in_array( [ 'using_max_tokens', [ 200 ] ], $builder->calls, true ), 'Non-Anthropic fallback keeps the token limit.' );
+$anthropic_configured = true;
+$auto_model = [ 'anthropic', 'claude-sonnet-5-6' ];
+
+// A Claude model named for another provider is not an Anthropic request.
+$builder = fresh_builder();
+$filters['product_data_generator_model_preferences'] = function() { return [ [ 'test-provider', 'claude-sonnet-5-6' ] ]; };
+AI_Client_Adapter::generate_text( $messages, null, 200 );
+check( in_array( [ 'using_max_tokens', [ 200 ] ], $builder->calls, true ), 'Another provider keeps the token limit.' );
 
 $builder = fresh_builder();
 $builder->supported = false;

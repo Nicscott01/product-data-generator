@@ -608,7 +608,11 @@ core's public `wp_ai_client_prompt()` API. No standalone SDK is loaded.
 Core selects a compatible model by default. To order preferences, use model IDs
 advertised by your configured provider/account. Preferences are advisory: core
 can fall back to another compatible model. They do not enforce a provider or
-model allowlist:
+model allowlist.
+
+When the first preference (or core's pick, without one) is Anthropic's Claude 5
+or later, `max_tokens` is raised to at least 4000 and temperature is never sent.
+Only the first preference is checked; see the README's known limitations.
 
 ```php
 add_filter( 'product_data_generator_model_preferences', function( $preferences, $context ) {
