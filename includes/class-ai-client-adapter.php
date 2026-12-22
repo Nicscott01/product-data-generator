@@ -123,7 +123,7 @@ class AI_Client_Adapter {
      */
     public static function apply_settings_to_prompt_builder( $prompt_builder, $temperature = null, $max_tokens = null, array $context = [] ) {
         $preferences = self::apply_model_preferences_to_prompt_builder( $prompt_builder, $context );
-        $is_claude_5 = self::prefers_claude_5_or_later( $preferences );
+        $is_claude_5 = self::prefers_anthropic_claude_5_or_later( $preferences );
 
         if ( null !== $max_tokens ) {
             $max_tokens = (int) $max_tokens;
@@ -134,8 +134,8 @@ class AI_Client_Adapter {
          * Filter whether Product Data Generator sends temperature to the AI client.
          *
          * Default false avoids models that now reject `temperature` as deprecated.
-         * It is never sent when the first preferred model is Claude 5 or later:
-         * core would skip that preference for an older model that accepts it.
+         * It is never sent when the first preferred model is Claude 5 or later
+         * and Anthropic is configured: core would skip that preference for an older model that accepts it.
          *
          * @param bool       $send_temperature Whether to send temperature.
          * @param float|null $temperature Temperature value.
@@ -148,12 +148,20 @@ class AI_Client_Adapter {
         }
     }
 
-    /** Whether the first preferred model is from the Claude 5 generation or later. */
-    private static function prefers_claude_5_or_later( array $preferences ) {
+    /**
+     * Whether the first preference is Anthropic's Claude 5 generation or later,
+     * on a site where Anthropic is configured. Other providers keep the
+     * requested token limit and temperature.
+     */
+    private static function prefers_anthropic_claude_5_or_later( array $preferences ) {
         $first = reset( $preferences );
-        $model = is_array( $first ) ? end( $first ) : $first;
+        list( $provider, $model ) = is_array( $first ) ? [ reset( $first ), end( $first ) ] : [ 'anthropic', $first ];
 
-        return is_string( $model ) && 1 === preg_match( '/^claude-[a-z]+-(?:[5-9]|[1-9]\d)(?:-|$)/', $model );
+        return 'anthropic' === $provider
+            && is_string( $model )
+            && 1 === preg_match( '/^claude-[a-z]+-(?:[5-9]|[1-9]\d)(?:-|$)/', $model )
+            && class_exists( '\WordPress\AiClient\AiClient' )
+            && \WordPress\AiClient\AiClient::defaultRegistry()->isProviderConfigured( 'anthropic' );
     }
 
     /**

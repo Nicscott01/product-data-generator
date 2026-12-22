@@ -36,6 +36,14 @@ require dirname( __DIR__ ) . '/includes/class-ai-generator.php';
 use ProductDataGenerator\AI_Client_Adapter;
 use ProductDataGenerator\AI_Generator;
 
+// Stand-in for core's provider registry; Anthropic is configured unless a case says otherwise.
+$anthropic_configured = true;
+class Test_AI_Client {
+    public static function defaultRegistry() { return new self(); }
+    public function isProviderConfigured( $id ) { return 'anthropic' === $id && $GLOBALS['anthropic_configured']; }
+}
+class_alias( 'Test_AI_Client', 'WordPress\\AiClient\\AiClient' );
+
 $messages = [ [ 'role' => 'system', 'content' => 'System' ], [ 'role' => 'user', 'content' => 'User' ] ];
 $context = [ 'source' => 'queue', 'queue_id' => 19, 'template_id' => 'product_description', 'product_id' => 23 ];
 
@@ -149,6 +157,21 @@ AI_Client_Adapter::generate_text( $messages, null, null );
 check( ! in_array( 'using_model_preference', array_column( $builder->calls, 0 ), true ), 'An empty filter result leaves selection to core.' );
 check( ! in_array( 'using_temperature', array_column( $builder->calls, 0 ), true ), 'Null temperature remains omitted after opt-in.' );
 check( ! in_array( 'using_max_tokens', array_column( $builder->calls, 0 ), true ), 'Null maximum tokens omitted.' );
+
+// A site with only another provider keeps its temperature opt-in and token limit.
+$anthropic_configured = false;
+$builder = fresh_builder();
+$filters['product_data_generator_send_temperature'] = function() { return true; };
+AI_Client_Adapter::generate_text( $messages, 0.4, 200 );
+check( in_array( [ 'using_temperature', [ 0.4 ] ], $builder->calls, true ), 'Non-Anthropic fallback keeps temperature.' );
+check( in_array( [ 'using_max_tokens', [ 200 ] ], $builder->calls, true ), 'Non-Anthropic fallback keeps the token limit.' );
+$anthropic_configured = true;
+
+// A Claude model named for another provider is not an Anthropic request.
+$builder = fresh_builder();
+$filters['product_data_generator_model_preferences'] = function() { return [ [ 'test-provider', 'claude-sonnet-5-6' ] ]; };
+AI_Client_Adapter::generate_text( $messages, null, 200 );
+check( in_array( [ 'using_max_tokens', [ 200 ] ], $builder->calls, true ), 'Another provider keeps the token limit.' );
 
 $builder = fresh_builder();
 $builder->supported = false;

@@ -611,8 +611,8 @@ choose. Use model IDs advertised by your configured provider/account. Preference
 are advisory: core can fall back to another compatible model. They do not enforce
 a provider or model allowlist.
 
-When the first preference is Claude 5 or later, `max_tokens` is raised to at least
-4000, because thinking counts against it.
+When the first preference is Claude 5 or later and Anthropic is configured,
+`max_tokens` is raised to at least 4000, because thinking counts against it.
 
 ```php
 add_filter( 'product_data_generator_model_preferences', function( $preferences, $context ) {
@@ -636,8 +636,8 @@ Temperature remains omitted by default. Enable it only for a model that supports
 it; the filter receives `(false, $temperature, $context)`. A null temperature
 (including manual editor requests) is always omitted. Queue values still clamp
 to 0–2, and generator defaults/presets keep their existing numeric values.
-Temperature is never sent when the first preference is Claude 5 or later, even
-with the opt-in, so set an older model preference as well to use it.
+Temperature is never sent when the first preference is Claude 5 or later and
+Anthropic is configured, even with the opt-in, so set an older model preference as well to use it.
 
 The adapter returns core generation `WP_Error` objects unchanged, including HTTP
 status and provider details. Missing core returns `pdg_ai_client_unavailable`;

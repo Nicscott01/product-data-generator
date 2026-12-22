@@ -46,8 +46,8 @@ with ordered model IDs or `[ provider_id, model_id ]` pairs via
 `product_data_generator_model_preferences`, or return an empty array to let core
 choose. If no preference is available (for example, a site without Anthropic),
 core uses another compatible model. If no compatible model is available,
-generation returns an error. When the first preference is Claude 5 or later, the
-plugin asks for at least 4000 output tokens (thinking counts against the limit)
+generation returns an error. When the first preference is Claude 5 or later and
+Anthropic is configured, the plugin asks for at least 4000 output tokens (thinking counts against the limit)
 and never sends temperature.
 `ai_settings.model` is retained as an unused legacy configuration key; it does
 not select a model. See [extension examples](EXTENDING.md#ai-provider-settings).
