@@ -144,7 +144,6 @@ do_action( 'product_data_generator_item_processed', $queue_id, $product_id, $tem
 - `_pdg_template_config` - Array of template settings
 - `_pdg_batch_size` - Batch size (int)
 - `_pdg_delay` - Delay in seconds (int)
-- `_pdg_retry_failed` - Retry toggle (bool)
 - `_pdg_work_items` - Remaining work queue (array)
 - `_pdg_progress` - Progress tracking (array)
 - `_pdg_results` - Results log (array)
@@ -152,6 +151,7 @@ do_action( 'product_data_generator_item_processed', $queue_id, $product_id, $tem
 
 ### Product Meta (Existing)
 - `_pdg_generations` - Template timestamps (array)
+- `_pdg_failure_{template_id}` / `_pdg_needs_attention` - Retry state (see QUEUE_SYSTEM.md)
 
 ## Security
 

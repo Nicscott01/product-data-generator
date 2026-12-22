@@ -465,7 +465,6 @@ class Queue_Admin {
     public static function render_options_metabox( $post ) {
         $batch_size = get_post_meta( $post->ID, '_pdg_batch_size', true );
         $delay = get_post_meta( $post->ID, '_pdg_delay', true );
-        $retry_failed = get_post_meta( $post->ID, '_pdg_retry_failed', true );
 
         if ( empty( $batch_size ) ) {
             $batch_size = 5;
@@ -503,18 +502,6 @@ class Queue_Admin {
                         step="1"
                         class="small-text">
                     <span class="description"><?php esc_html_e( 'seconds', 'product-data-generator' ); ?></span>
-                </label>
-            </p>
-
-            <p class="pdg-option-row">
-                <label for="pdg-retry-failed">
-                    <input 
-                        type="checkbox" 
-                        id="pdg-retry-failed"
-                        name="pdg_retry_failed" 
-                        value="1"
-                        <?php checked( $retry_failed ); ?>>
-                    <?php esc_html_e( 'Retry failed generations', 'product-data-generator' ); ?>
                 </label>
             </p>
         </div>
@@ -1048,12 +1035,6 @@ class Queue_Admin {
 
         if ( isset( $_POST['pdg_delay'] ) ) {
             update_post_meta( $post_id, '_pdg_delay', absint( $_POST['pdg_delay'] ) );
-        }
-
-        if ( isset( $_POST['pdg_retry_failed'] ) ) {
-            update_post_meta( $post_id, '_pdg_retry_failed', true );
-        } else {
-            delete_post_meta( $post_id, '_pdg_retry_failed' );
         }
 
         $cron_settings = [

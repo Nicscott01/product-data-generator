@@ -210,9 +210,10 @@ class Queue_Processor {
         // Calculate total work items accounting for skip logic
         $work_items = [];
         $draft_mode = Settings::is_draft_mode();
+        $held = 0;
         
         foreach ( $product_ids as $product_id ) {
-            foreach ( self::work_for_product( $product_id, $enabled_templates, $draft_mode ) as $template_id ) {
+            foreach ( self::work_for_product( $product_id, $enabled_templates, $draft_mode, $held ) as $template_id ) {
                 $work_items[] = [
                     'product_id'  => $product_id,
                     'template_id' => $template_id,
@@ -221,6 +222,9 @@ class Queue_Processor {
         }
 
         if ( empty( $work_items ) ) {
+            if ( $held ) {
+                return new \WP_Error( 'no_work', __( 'No work to do now. Some items are set aside under "Needs attention" or waiting to be retried.', 'product-data-generator' ) );
+            }
             return new \WP_Error( 'no_work', __( 'No work to do. All selected templates may already be generated.', 'product-data-generator' ) );
         }
 
@@ -264,7 +268,28 @@ class Queue_Processor {
         return true;
     }
 
-    private static function work_for_product( $product_id, array $templates, $draft_mode ) {
+    /**
+     * Work still due for a product, leaving out failures that are set aside or waiting.
+     *
+     * @param int   $product_id Product ID.
+     * @param array $templates Enabled templates.
+     * @param bool  $draft_mode Whether drafts are generated.
+     * @param int   $held Incremented for each item left out.
+     * @return string[]
+     */
+    private static function work_for_product( $product_id, array $templates, $draft_mode, &$held = 0 ) {
+        $work = [];
+        foreach ( self::unfinished_work( $product_id, $templates, $draft_mode ) as $work_id ) {
+            if ( Failure_Tracker::is_blocked( $product_id, $work_id ) ) {
+                ++$held;
+            } else {
+                $work[] = $work_id;
+            }
+        }
+        return $work;
+    }
+
+    private static function unfinished_work( $product_id, array $templates, $draft_mode ) {
         $work = [];
         if ( ! $draft_mode ) {
             $generation_meta = get_post_meta( $product_id, '_pdg_generations', true );
@@ -473,6 +498,7 @@ class Queue_Processor {
                 $product_state['pre_tasks_ran'] = true;
                 $product_state['pre_task_failed'] = is_wp_error( $pre_task_result );
                 $product_state['pre_task_message'] = is_wp_error( $pre_task_result ) ? $pre_task_result->get_error_message() : '';
+                $product_state['pre_task_do_not_retry'] = is_wp_error( $pre_task_result ) && $pre_task_result->get_error_data();
 
                 self::save_product_state( $queue_id, $product_id, $product_state );
 
@@ -487,7 +513,7 @@ class Queue_Processor {
 
         if ( ! empty( $product_state['pre_task_failed'] ) ) {
             /* translators: %s: pre-processing error message */
-            self::log_result( $queue_id, $product_id, $template_id, false, sprintf( __( 'Pre-processing failed: %s', 'product-data-generator' ), $product_state['pre_task_message'] ) );
+            self::log_result( $queue_id, $product_id, $template_id, false, sprintf( __( 'Pre-processing failed: %s', 'product-data-generator' ), $product_state['pre_task_message'] ), false, ! empty( $product_state['pre_task_do_not_retry'] ) );
             return;
         }
 
@@ -704,7 +730,7 @@ class Queue_Processor {
      * @param string $message Result message
      * @param bool $skipped Whether this was skipped
      */
-    private static function log_result( $queue_id, $product_id, $template_id, $success, $message, $skipped = false ) {
+    private static function log_result( $queue_id, $product_id, $template_id, $success, $message, $skipped = false, $do_not_retry = false ) {
         $results = get_post_meta( $queue_id, '_pdg_results', true );
         
         if ( ! is_array( $results ) ) {
@@ -712,6 +738,13 @@ class Queue_Processor {
         }
 
         $result_key = $product_id . '_' . $template_id;
+
+        if ( $success ) {
+            Failure_Tracker::succeeded( $product_id, $template_id );
+        } elseif ( ! isset( $results[ $result_key ] ) || ! empty( $results[ $result_key ]['success'] ) ) {
+            // A duplicate callback in the same run is the same try.
+            Failure_Tracker::record( $product_id, $template_id, $message, $do_not_retry );
+        }
         
         $results[ $result_key ] = [
             'product_id'  => $product_id,
@@ -901,6 +934,7 @@ class Queue_Processor {
                             'timestamp'   => current_time( 'timestamp' ),
                         ];
                         $reconciled_missing++;
+                        Failure_Tracker::record( (int) $product_id, $template_id, $results[ $result_key ]['message'] );
                     }
                 }
 
@@ -1139,7 +1173,9 @@ class Queue_Processor {
                 do_action( 'pdg_queue_replace_image', $product_id, $task_options, $queue_id );
             }
         } catch ( \Throwable $throwable ) {
-            return new \WP_Error( 'pre_processing_failed', $throwable->getMessage() );
+            // A pre-task marks a definite failure with a pdg_do_not_retry() method, so it needs no PDG class.
+            $do_not_retry = is_callable( [ $throwable, 'pdg_do_not_retry' ] ) && $throwable->pdg_do_not_retry();
+            return new \WP_Error( 'pre_processing_failed', $throwable->getMessage(), $do_not_retry );
         }
 
         return true;
@@ -1244,6 +1280,26 @@ class Queue_Processor {
             : [];
 
         if ( empty( $change_status['enabled'] ) ) {
+            return true;
+        }
+
+        // Do not publish a product while one of this queue's templates is still failing.
+        $templates = array_keys( array_filter( (array) get_post_meta( $queue_id, '_pdg_template_config', true ), function( $config ) {
+            return ! empty( $config['enabled'] );
+        } ) );
+        if ( Failure_Tracker::has_failures( $product_id, $templates ) ) {
+            return true;
+        }
+
+        /**
+         * Filters whether the queue's post actions run for a product.
+         *
+         * @param bool  $apply Whether to run them.
+         * @param int   $product_id Product ID.
+         * @param int   $queue_id Queue post ID.
+         * @param array $post_actions Configured post actions.
+         */
+        if ( ! apply_filters( 'product_data_generator_queue_apply_post_actions', true, $product_id, $queue_id, $post_actions ) ) {
             return true;
         }
 

@@ -167,7 +167,29 @@ Results are stored in `_pdg_results` meta field:
 1. Edit the queue
 2. Click **Start Queue** again
 
+## Retries and "Needs attention"
+
+A failed product and template is tried 3 times: the second try is at least 1 hour later, the third at least 24 hours after that. It is then set aside. A worker that ends without a result counts as a try. Success clears the count. Queue runs and manual starts both skip work that is waiting or set aside, and a product is not published while one of the queue's templates is still failing.
+
+Set-aside products show under **Products → Needs attention**, with the reason, and in the **Needs attention** box on each queue screen. **Retry**, or saving the product on its edit screen, clears the record.
+
 ## Hooks
+
+**Retry control (for add-on plugins):**
+
+```php
+// From pdg_queue_fetch_data: set the product aside now, without further tries.
+class My_No_Match extends RuntimeException {
+    public function pdg_do_not_retry() { return true; }
+}
+
+// Return false to generate content but skip the queue's post actions (publishing).
+// This can run in a later request than the fetch, so decide from stored product data.
+apply_filters( 'product_data_generator_queue_apply_post_actions', true, $product_id, $queue_id, $post_actions );
+
+// Forget a product's failures so queues try it again.
+do_action( 'product_data_generator_clear_failures', $product_id );
+```
 
 ### Actions
 
@@ -258,7 +280,6 @@ AI API calls are made sequentially with delays:
 - `_pdg_template_config`: Template settings (array)
 - `_pdg_batch_size`: Products per batch (int)
 - `_pdg_delay`: Seconds between batches (int)
-- `_pdg_retry_failed`: Retry failed items (bool)
 - `_pdg_work_items`: Remaining work (array)
 - `_pdg_progress`: Progress tracking (array)
 - `_pdg_results`: Results log (array)
@@ -267,6 +288,8 @@ AI API calls are made sequentially with delays:
 ### Product Meta Fields
 
 - `_pdg_generations`: Template generation timestamps (array)
+- `_pdg_failure_{template_id}`: Failed tries for one template (array)
+- `_pdg_needs_attention`: Present while any template is set aside (timestamp)
 
 ## Security
 

@@ -63,6 +63,9 @@ add_action( 'init', [ \ProductDataGenerator\Queue\Queue_Admin::class, 'init' ], 
 add_action( 'init', [ \ProductDataGenerator\Queue\Queue_Processor::class, 'init' ], 10 );
 add_action( 'init', [ \ProductDataGenerator\Queue\Queue_Cron::class, 'init' ], 10 );
 
+add_action( 'init', [ \ProductDataGenerator\Queue\Failure_Tracker::class, 'init' ], 10 );
+add_action( 'init', [ \ProductDataGenerator\Queue\Needs_Attention_Admin::class, 'init' ], 10 );
+
 // Initialize Auto-Save Handler.
 add_action( 'init', [ Auto_Save_Handler::class, 'init' ], 10 );
 
