@@ -115,7 +115,7 @@ try {
         pdg_check( wc_get_product( $product_id )->get_description() === $result['content'], 'Helper auto-save writes description.' );
         $posts = pdg_provider_posts();
         pdg_check( max( 777, $floor ) === $posts[0]['body']['max_tokens'], 'Filtered token limit reaches provider, raised for Claude 5.' );
-        pdg_check( 'success' !== $mode || 'claude-sonnet-5-6' === $posts[0]['body']['model'], 'Default model preference reaches official provider.' );
+        pdg_check( 'success' !== $mode || 'claude-sonnet-6' === $posts[0]['body']['model'], 'Without a preference the newest Sonnet is used.' );
         pdg_check( 'Filtered user prompt' === $posts[0]['body']['messages'][0]['content'][0]['text'], 'Filtered messages reach provider.' );
         pdg_check( ! isset( $posts[0]['body']['temperature'] ), 'Default temperature omitted on wire.' );
         pdg_check( ! empty( $events['before_generate'] ) && ! empty( $events['after_generate'] ) && ! empty( $events['before_save'] ) && ! empty( $events['after_save'] ), 'Generation/save actions fire.' );
@@ -176,7 +176,23 @@ try {
         remove_filter( 'product_data_generator_send_temperature', $opt_in );
         $posts = pdg_provider_posts();
         $last = end( $posts );
-        pdg_check( 'success' !== $mode || ( 'claude-sonnet-5-6' === $last['body']['model'] && ! isset( $last['body']['temperature'] ) ), 'Temperature opt-in does not fall back from the Claude 5 default.' );
+        pdg_check( 'success' !== $mode || ( 'claude-sonnet-6' === $last['body']['model'] && ! isset( $last['body']['temperature'] ) ), 'Temperature opt-in does not fall back from an auto-selected Claude 5+ model.' );
+
+        // Known limitation: an unavailable first preference hides the Claude 5 model that follows it.
+        $retired_first = function() { return [ [ 'anthropic', 'claude-retired' ], [ 'anthropic', 'claude-sonnet-5-6' ] ]; };
+        add_filter( 'product_data_generator_model_preferences', $retired_first );
+        foreach ( [ false, true ] as $send ) {
+            if ( $send ) {
+                add_filter( 'product_data_generator_send_temperature', $opt_in );
+            }
+            ProductDataGenerator\generate_product_content( $product_id, 'product_short_description', [ 'ai_settings' => [ 'temperature' => 0.4, 'max_tokens' => 200 ] ] );
+            remove_filter( 'product_data_generator_send_temperature', $opt_in );
+            $posts = pdg_provider_posts();
+            $last = end( $posts );
+            pdg_check( 200 === $last['body']['max_tokens'], 'Unavailable first preference keeps the requested limit.' );
+            pdg_check( ( $send ? 'claude-haiku-4-5-20251001' : 'claude-sonnet-5-6' ) === $last['body']['model'], 'Unavailable first preference: effective model.' );
+        }
+        remove_filter( 'product_data_generator_model_preferences', $retired_first );
     }
 
     // Yoast's marker activates the plugin's existing SEO metadata save behavior.

@@ -605,14 +605,14 @@ text-generation provider. Manage credentials in WordPress Settings > Connectors,
 never in this plugin. All built-in generation paths use `AI_Client_Adapter` and
 core's public `wp_ai_client_prompt()` API. No standalone SDK is loaded.
 
-The plugin prefers `[ 'anthropic', 'claude-sonnet-5-6' ]` by default. The filter
-receives that list; return your own to replace it, or an empty array to let core
-choose. Use model IDs advertised by your configured provider/account. Preferences
-are advisory: core can fall back to another compatible model. They do not enforce
-a provider or model allowlist.
+Core selects a compatible model by default. To order preferences, use model IDs
+advertised by your configured provider/account. Preferences are advisory: core
+can fall back to another compatible model. They do not enforce a provider or
+model allowlist.
 
-When the first preference is Claude 5 or later and Anthropic is configured,
-`max_tokens` is raised to at least 4000, because thinking counts against it.
+When the first preference (or core's pick, without one) is Anthropic's Claude 5
+or later, `max_tokens` is raised to at least 4000 and temperature is never sent.
+Only the first preference is checked; see the README's known limitations.
 
 ```php
 add_filter( 'product_data_generator_model_preferences', function( $preferences, $context ) {
@@ -630,14 +630,12 @@ continue to delegate to the adapter. `ai_settings.model` is an unused legacy key
 `product_data_generator_ai_params` still runs on generator/REST/helper requests
 with the generator as its second argument. It can change `messages`, `max_tokens`,
 and `temperature`. Manual and queue paths retain their existing fixed 2000-token
-limit (raised as above) and do not gain this generator-specific filter.
+limit and do not gain this generator-specific filter.
 
 Temperature remains omitted by default. Enable it only for a model that supports
 it; the filter receives `(false, $temperature, $context)`. A null temperature
 (including manual editor requests) is always omitted. Queue values still clamp
 to 0–2, and generator defaults/presets keep their existing numeric values.
-Temperature is never sent when the first preference is Claude 5 or later and
-Anthropic is configured, even with the opt-in, so set an older model preference as well to use it.
 
 The adapter returns core generation `WP_Error` objects unchanged, including HTTP
 status and provider details. Missing core returns `pdg_ai_client_unavailable`;

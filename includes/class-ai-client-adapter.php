@@ -11,9 +11,6 @@ defined( 'ABSPATH' ) || exit;
 
 class AI_Client_Adapter {
 
-    /** Model preferred when the site does not filter the preferences. */
-    const DEFAULT_MODEL = [ 'anthropic', 'claude-sonnet-5-6' ];
-
     /** Smallest output limit for Claude 5+ models, whose thinking counts against it. */
     const THINKING_MIN_MAX_TOKENS = 4000;
 
@@ -123,7 +120,7 @@ class AI_Client_Adapter {
      */
     public static function apply_settings_to_prompt_builder( $prompt_builder, $temperature = null, $max_tokens = null, array $context = [] ) {
         $preferences = self::apply_model_preferences_to_prompt_builder( $prompt_builder, $context );
-        $is_claude_5 = self::prefers_anthropic_claude_5_or_later( $preferences );
+        $is_claude_5 = self::uses_anthropic_claude_5_or_later( $preferences );
 
         if ( null !== $max_tokens ) {
             $max_tokens = (int) $max_tokens;
@@ -134,8 +131,8 @@ class AI_Client_Adapter {
          * Filter whether Product Data Generator sends temperature to the AI client.
          *
          * Default false avoids models that now reject `temperature` as deprecated.
-         * It is never sent when the first preferred model is Claude 5 or later
-         * and Anthropic is configured: core would skip that preference for an older model that accepts it.
+         * It is never sent when the expected model (the first preference, or
+         * core's own pick without one) is Anthropic's Claude 5 or later: core would skip that preference for an older model that accepts it.
          *
          * @param bool       $send_temperature Whether to send temperature.
          * @param float|null $temperature Temperature value.
@@ -149,24 +146,49 @@ class AI_Client_Adapter {
     }
 
     /**
-     * Whether the first preference is Anthropic's Claude 5 generation or later,
-     * on a site where Anthropic is configured. Other providers keep the
-     * requested token limit and temperature.
+     * Whether the expected model is Anthropic's Claude 5 generation or later.
+     * Without a preference that is core's own pick, which follows each new
+     * release. With preferences only the first is classified. Other providers
+     * keep the requested token limit and temperature.
      */
-    private static function prefers_anthropic_claude_5_or_later( array $preferences ) {
-        $first = reset( $preferences );
-        list( $provider, $model ) = is_array( $first ) ? [ reset( $first ), end( $first ) ] : [ 'anthropic', $first ];
+    private static function uses_anthropic_claude_5_or_later( array $preferences ) {
+        if ( ! class_exists( '\\WordPress\\AiClient\\AiClient' ) ) {
+            return false;
+        }
+
+        try {
+            $registry = \WordPress\AiClient\AiClient::defaultRegistry();
+
+            if ( empty( $preferences ) ) {
+                $available = $registry->findModelsMetadataForSupport(
+                    new \WordPress\AiClient\Providers\Models\DTO\ModelRequirements(
+                        [ \WordPress\AiClient\Providers\Models\Enums\CapabilityEnum::textGeneration() ],
+                        []
+                    )
+                );
+                if ( empty( $available ) ) {
+                    return false;
+                }
+                $provider = $available[0]->getProvider()->getId();
+                $model    = $available[0]->getModels()[0]->getId();
+            } else {
+                $first = reset( $preferences );
+                list( $provider, $model ) = is_array( $first ) ? [ reset( $first ), end( $first ) ] : [ 'anthropic', $first ];
+                if ( 'anthropic' !== $provider || ! $registry->isProviderConfigured( 'anthropic' ) ) {
+                    return false;
+                }
+            }
+        } catch ( \Throwable $e ) {
+            return false; // Keep the requested settings; generation reports the provider error.
+        }
 
         return 'anthropic' === $provider
             && is_string( $model )
-            && 1 === preg_match( '/^claude-[a-z]+-(?:[5-9]|[1-9]\d)(?:-|$)/', $model )
-            && class_exists( '\WordPress\AiClient\AiClient' )
-            && \WordPress\AiClient\AiClient::defaultRegistry()->isProviderConfigured( 'anthropic' );
+            && 1 === preg_match( '/^claude-[a-z]+-(?:[5-9]|[1-9]\d)(?:-|$)/', $model );
     }
 
     /**
-     * Apply model preferences. Core falls back to another compatible model when
-     * none of them is available.
+     * Apply site-owned model preferences; core selects a compatible model by default.
      *
      * @param object $prompt_builder Prompt builder instance.
      * @param array  $context Request context.
@@ -179,13 +201,12 @@ class AI_Client_Adapter {
          * Values follow WP AI Client's `using_model_preference()` format: model IDs
          * as strings, or [ provider ID, model ID ] tuples advertised by that provider.
          *
-         * @param array $model_preferences Preferred models in priority order. Return
-         *                                 an empty array to let core choose.
+         * @param array $model_preferences Preferred models in priority order.
          * @param array $context Request context.
          */
         $model_preferences = apply_filters(
             'product_data_generator_model_preferences',
-            [ self::DEFAULT_MODEL ],
+            [],
             $context
         );
 

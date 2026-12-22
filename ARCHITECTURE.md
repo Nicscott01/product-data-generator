@@ -449,6 +449,5 @@ with their existing callers. A failure returns before success hooks or timestamp
 
 Providers are installed independently and credentials are managed through
 WordPress Settings > Connectors. No provider, standalone SDK, unscoped PSR copy,
-or vendor autoloader is part of this plugin. The default preference is Claude
-Sonnet 5.6; sites retain the existing preference filter, and core selects another
-compatible model when no preference is available.
+or vendor autoloader is part of this plugin. Empty default model preferences let
+core select a compatible model; sites retain the existing preference filter.

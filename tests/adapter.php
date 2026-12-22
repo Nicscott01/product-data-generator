@@ -36,13 +36,28 @@ require dirname( __DIR__ ) . '/includes/class-ai-generator.php';
 use ProductDataGenerator\AI_Client_Adapter;
 use ProductDataGenerator\AI_Generator;
 
-// Stand-in for core's provider registry; Anthropic is configured unless a case says otherwise.
+// Stand-ins for core's registry. $auto_model is what core picks without a preference.
 $anthropic_configured = true;
+$auto_model = [ 'anthropic', 'claude-sonnet-5-6' ];
+class Test_Model_Item {
+    private $id;
+    public function __construct( $id ) { $this->id = $id; }
+    public function getId() { return $this->id; }
+}
+class Test_Provider_Models {
+    public function getProvider() { return new Test_Model_Item( $GLOBALS['auto_model'][0] ); }
+    public function getModels() { return [ new Test_Model_Item( $GLOBALS['auto_model'][1] ) ]; }
+}
 class Test_AI_Client {
     public static function defaultRegistry() { return new self(); }
     public function isProviderConfigured( $id ) { return 'anthropic' === $id && $GLOBALS['anthropic_configured']; }
+    public function findModelsMetadataForSupport( $requirements ) { return [ new Test_Provider_Models() ]; }
 }
+class Test_Requirements { public function __construct( $capabilities, $options ) {} }
+class Test_Capability { public static function textGeneration() { return new self(); } }
 class_alias( 'Test_AI_Client', 'WordPress\\AiClient\\AiClient' );
+class_alias( 'Test_Requirements', 'WordPress\\AiClient\\Providers\\Models\\DTO\\ModelRequirements' );
+class_alias( 'Test_Capability', 'WordPress\\AiClient\\Providers\\Models\\Enums\\CapabilityEnum' );
 
 $messages = [ [ 'role' => 'system', 'content' => 'System' ], [ 'role' => 'user', 'content' => 'User' ] ];
 $context = [ 'source' => 'queue', 'queue_id' => 19, 'template_id' => 'product_description', 'product_id' => 23 ];
@@ -104,11 +119,10 @@ check( 'Generated text' === AI_Client_Adapter::generate_text( $messages, 0.7, 34
 check( [
     [ 'using_system_instruction', [ 'System' ] ],
     [ 'with_text', [ 'User' ] ],
-    [ 'using_model_preference', [ [ 'anthropic', 'claude-sonnet-5-6' ] ] ],
     [ 'using_max_tokens', [ 4000 ] ],
     [ 'is_supported_for_text_generation', [] ],
     [ 'generate_text', [] ],
-] === $builder->calls, 'Default to Sonnet 5.6 with room for thinking; no temperature.' );
+] === $builder->calls, 'No model pin; a Claude 5 auto selection gets room for thinking; no temperature.' );
 
 // Claude 5+ models think by default, and thinking counts against max_tokens.
 foreach ( [
@@ -117,7 +131,9 @@ foreach ( [
     [ [ 'claude-sonnet-5-6' ], 9000, 9000 ],
     [ [ 'claude-haiku-4-5-20251001' ], 200, 200 ],
     [ [ [ 'test-provider', 'test-model' ] ], 200, 200 ],
-    [ [], 200, 200 ],
+    [ [], 200, 4000 ],
+    // Known limitation: only the first preference is classified, so a later Claude 5 model is missed.
+    [ [ 'claude-retired', 'claude-sonnet-5-6' ], 200, 200 ],
 ] as list( $preferences, $requested, $sent ) ) {
     $builder = fresh_builder();
     $filters['product_data_generator_model_preferences'] = function() use ( $preferences ) { return $preferences; };
@@ -138,7 +154,7 @@ foreach ( [ null, [ 'claude-opus-5-6' ], [ [ 'anthropic', 'claude-sonnet-5' ] ] 
 
 $builder = fresh_builder();
 $filters['product_data_generator_model_preferences'] = function( $defaults, $received ) use ( $context ) {
-    check( [ [ 'anthropic', 'claude-sonnet-5-6' ] ] === $defaults, 'Filter receives the plugin default.' );
+    check( [] === $defaults, 'Model selection is provider agnostic.' );
     check( $context === $received, 'Model filter retains exact context.' );
     return [ [ 'test-provider', 'test-model' ], 'fallback-model' ];
 };
@@ -158,14 +174,31 @@ check( ! in_array( 'using_model_preference', array_column( $builder->calls, 0 ),
 check( ! in_array( 'using_temperature', array_column( $builder->calls, 0 ), true ), 'Null temperature remains omitted after opt-in.' );
 check( ! in_array( 'using_max_tokens', array_column( $builder->calls, 0 ), true ), 'Null maximum tokens omitted.' );
 
+// Without a preference, settings follow the model core would pick.
+foreach ( [
+    [ [ 'anthropic', 'claude-sonnet-6' ], 4000, false ],
+    [ [ 'anthropic', 'claude-sonnet-4-6' ], 200, true ],
+    [ [ 'test-provider', 'claude-sonnet-5-6' ], 200, true ],
+] as list( $selected, $sent, $temperature_sent ) ) {
+    $auto_model = $selected;
+    $builder = fresh_builder();
+    $filters['product_data_generator_send_temperature'] = function() { return true; };
+    AI_Client_Adapter::generate_text( $messages, 0.4, 200 );
+    check( in_array( [ 'using_max_tokens', [ $sent ] ], $builder->calls, true ), 'Auto-selected ' . $selected[1] . ' token limit.' );
+    check( $temperature_sent === in_array( 'using_temperature', array_column( $builder->calls, 0 ), true ), 'Auto-selected ' . $selected[1] . ' temperature.' );
+}
+$auto_model = [ 'anthropic', 'claude-sonnet-5-6' ];
+
 // A site with only another provider keeps its temperature opt-in and token limit.
 $anthropic_configured = false;
+$auto_model = [ 'test-provider', 'test-model' ];
 $builder = fresh_builder();
 $filters['product_data_generator_send_temperature'] = function() { return true; };
 AI_Client_Adapter::generate_text( $messages, 0.4, 200 );
 check( in_array( [ 'using_temperature', [ 0.4 ] ], $builder->calls, true ), 'Non-Anthropic fallback keeps temperature.' );
 check( in_array( [ 'using_max_tokens', [ 200 ] ], $builder->calls, true ), 'Non-Anthropic fallback keeps the token limit.' );
 $anthropic_configured = true;
+$auto_model = [ 'anthropic', 'claude-sonnet-5-6' ];
 
 // A Claude model named for another provider is not an Anthropic request.
 $builder = fresh_builder();
@@ -209,7 +242,7 @@ check( 'pdg_ai_generation_exception' === AI_Client_Adapter::generate_text( $mess
 $builder = fresh_builder();
 AI_Generator::apply_messages_to_prompt_builder( $builder, $messages );
 AI_Generator::apply_settings_to_prompt_builder( $builder, 0.7, 321, $context );
-check( 4 === count( $builder->calls ), 'Existing public helpers delegate to the adapter.' );
+check( 3 === count( $builder->calls ), 'Existing public helpers delegate to the adapter.' );
 
 $builder = fresh_builder();
 $builder->result = new class() {

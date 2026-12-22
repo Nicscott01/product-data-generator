@@ -40,21 +40,24 @@ rollout, validation limits, and rollback checklist, see
 
 ### Provider and model selection
 
-By default the plugin prefers Claude Sonnet 5.6 (`[ 'anthropic', 'claude-sonnet-5-6' ]`).
-Newer models are not picked up until this default changes. Sites can replace it
-with ordered model IDs or `[ provider_id, model_id ]` pairs via
-`product_data_generator_model_preferences`, or return an empty array to let core
-choose. If no preference is available (for example, a site without Anthropic),
-core uses another compatible model. If no compatible model is available,
-generation returns an error. When the first preference is Claude 5 or later and
-Anthropic is configured, the plugin asks for at least 4000 output tokens (thinking counts against the limit)
-and never sends temperature.
+By default, core selects a compatible text model from the site's configured
+providers. The plugin does not pin a model, so with the Anthropic provider a new
+release can be picked up without a plugin change. Sites can supply ordered
+model IDs or `[ provider_id, model_id ]` pairs via
+`product_data_generator_model_preferences`; only use IDs advertised for that
+account. Unavailable preferences fall back to another compatible model under core's
+selection policy. If no compatible model is available, generation returns an error.
 `ai_settings.model` is retained as an unused legacy configuration key; it does
 not select a model. See [extension examples](EXTENDING.md#ai-provider-settings).
 
 Maximum-token settings are unchanged. Temperature is omitted unless
 `product_data_generator_send_temperature` explicitly enables it and a non-null
 value is supplied. Manual editor generation supplies no temperature.
+
+When the expected model is Anthropic's Claude 5 or later, the plugin asks for at
+least 4000 output tokens (thinking counts against the limit) and never sends
+temperature. The expected model is the first preference, or core's own pick when
+there are no preferences.
 
 ## Matcher integration
 
@@ -392,11 +395,16 @@ MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
 GNU General Public License for more details.
 ```
 
+## Known limitations
+
+- Only the first model preference is checked. If it is unavailable and a later one
+  is Claude 5 or later, the requested token limit is kept (short generations can
+  fail), and an opted-in temperature makes core pick an older model.
+
 ## Changelog
 
 ### Unreleased
-- Prefer Claude Sonnet 5.6 by default; the model preference filter overrides it.
-- With a Claude 5+ preference, allow at least 4000 output tokens and omit temperature.
+- With a Claude 5+ Anthropic model, allow at least 4000 output tokens and omit temperature.
 
 ### 0.1.0
 - Require WordPress 7.0+ and use its public AI Client API through one shared adapter.
