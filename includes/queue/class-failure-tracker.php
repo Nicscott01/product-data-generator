@@ -24,33 +24,51 @@ class Failure_Tracker {
     }
 
     /**
-     * Count one failed try.
+     * Count one failed try per queue run and return its original message.
      *
      * @param int    $product_id Product ID.
      * @param string $template_id Template or draft target ID.
+     * @param string $run_token Queue run token.
      * @param string $message Failure message.
      * @param bool   $do_not_retry Set aside now.
      */
-    public static function record( $product_id, $template_id, $message, $do_not_retry = false ) {
+    public static function record( $product_id, $template_id, $run_token, $message, $do_not_retry = false ) {
         if ( ! get_post( $product_id ) ) {
-            return;
+            return $message;
         }
 
         $record = self::get( $product_id, $template_id );
+        if ( isset( $record['run_messages'][ $run_token ] ) ) {
+            // The worker may have stopped after writing the record but before setting the flag.
+            if ( $record['set_aside'] && ! metadata_exists( 'post', $product_id, self::FLAG ) ) {
+                update_post_meta( $product_id, self::FLAG, time() );
+            }
+            return $record['run_messages'][ $run_token ];
+        }
+
         $attempts = ( $record ? $record['attempts'] : 0 ) + 1;
         $set_aside = $do_not_retry || $attempts >= self::MAX_ATTEMPTS;
+        $run_messages = $record['run_messages'] ?? [];
+        $run_messages[ $run_token ] = (string) $message;
 
         update_post_meta( $product_id, self::RECORD_PREFIX . $template_id, wp_slash( [
-            'attempts'    => $attempts,
-            'retry_after' => $set_aside ? 0 : time() + ( 1 === $attempts ? HOUR_IN_SECONDS : DAY_IN_SECONDS ),
-            'set_aside'   => $set_aside,
-            'reason'      => $do_not_retry ? 'no_match' : 'attempts',
-            'message'     => (string) $message,
+            'attempts'     => $attempts,
+            'retry_after'  => $set_aside ? 0 : time() + ( 1 === $attempts ? HOUR_IN_SECONDS : DAY_IN_SECONDS ),
+            'set_aside'    => $set_aside,
+            'reason'       => $do_not_retry ? 'no_match' : 'attempts',
+            'message'      => (string) $message,
+            'run_messages' => $run_messages,
         ] ) );
 
         if ( $set_aside ) {
             update_post_meta( $product_id, self::FLAG, time() );
         }
+        return $message;
+    }
+
+    public static function was_recorded_in_run( $product_id, $template_id, $run_token ) {
+        $record = self::get( $product_id, $template_id );
+        return isset( $record['run_messages'][ $run_token ] );
     }
 
     /** Whether this work is set aside or still waiting for its next try. */

@@ -156,11 +156,59 @@ try {
     retry_run( $queue );
     retry_check( 1 === $fetches[ $none ] && in_array( $none, retry_listed(), true ), 'No-match is tried once.' );
     retry_check( false !== strpos( retry_reason( $none ), 'No matching book found' ), 'No-match reason is plain.' );
+
+    wp_update_post( [ 'ID' => $none, 'post_status' => 'private' ] );
+    $operator = new WP_User( $manager );
+    $operator->add_cap( 'read_private_products', false );
+    wp_set_current_user( $manager );
+    retry_check( current_user_can( 'manage_woocommerce' ) && ! current_user_can( 'read_post', $none ), 'Queue operator cannot read the private product.' );
+    ob_start();
+    ProductDataGenerator\Queue\Needs_Attention_Admin::render_metabox();
+    $box = ob_get_clean();
+    retry_check( false === strpos( $box, 'Premium Used Book' ) && false === strpos( $box, 'No matching book found' ), 'Queue metabox hides the unreadable title and reason.' );
+    retry_check( '' === retry_reason( $none ), 'Products row states hide unreadable failure reasons.' );
+    $operator->remove_cap( 'read_private_products' );
+    wp_set_current_user( 1 );
+    wp_update_post( [ 'ID' => $none, 'post_status' => 'draft' ] );
     do_action( 'woocommerce_process_product_meta', $none );
     retry_check( ! in_array( $none, retry_listed(), true ), 'Saving in wp-admin clears it.' );
     retry_run( $queue );
     do_action( 'product_data_generator_clear_failures', $none );
     retry_check( ! in_array( $none, retry_listed(), true ), 'The clear action clears it.' );
+
+    $capped = retry_product( 'Eligible behind capped queue exclusions' );
+    $other = retry_product( 'Eligible after the cap' );
+    retry_run( $queue ); // Set the no-match product aside again.
+    $ordered = [ $none ];
+    for ( $index = 0; $index < 50; ++$index ) {
+        $generated = retry_product( 'Already generated ' . $index );
+        update_post_meta( $generated, '_pdg_generations', [ 'product_description' => true ] );
+        $ordered[] = $generated;
+    }
+    $ordered[] = $capped;
+    $ordered[] = $other;
+    $queue = retry_queue( $ordered );
+    update_post_meta( $queue, '_pdg_query_args', "['post_status' => 'any', 'post__in' => [" . implode( ',', $ordered ) . "], 'orderby' => 'post__in', 'posts_per_page' => 1]" );
+    $preview = Queue_Processor::preview_queue( $queue );
+    retry_check( 1 === $preview['total_generations'] && $capped === (int) $preview['preview_products'][0]['id'], 'Preview and Start agree on the first eligible product.' );
+    retry_check( true === retry_run( $queue ), 'Capped start finds work beyond set-aside and already-generated products.' );
+    retry_check( 1 === ( $fetches[ $capped ] ?? 0 ) && ! isset( $fetches[ $other ] ), 'The cap counts eligible products in query order.' );
+
+    $overlap = retry_product( 'Cooldown recorded after dispatch' );
+    $fail[ $overlap ] = new RuntimeException( 'Overlapping HTTP 429' );
+    $waiting_queue = retry_queue( [ $overlap ] );
+    Queue_Processor::start_queue( $waiting_queue );
+    Queue_Processor::process_batch( $waiting_queue );
+    // Let a second, already-starting queue claim processing before the first worker runs.
+    wp_update_post( [ 'ID' => $waiting_queue, 'post_status' => 'pdg_pending' ] );
+    retry_run( retry_queue( [ $overlap ] ) );
+    wp_update_post( [ 'ID' => $waiting_queue, 'post_status' => 'pdg_processing' ] );
+    Queue_Processor::process_product( $waiting_queue, $overlap, 'product_description' );
+    as_unschedule_all_actions( '', [], 'pdg_queue_' . $waiting_queue );
+    Queue_Processor::reconcile_queue( $waiting_queue );
+    $progress = get_post_meta( $waiting_queue, '_pdg_progress', true );
+    retry_check( 1 === $fetches[ $overlap ] && 1 === $progress['skipped'], 'A queued worker skips a cooldown recorded after scheduling.' );
+    retry_check( retry_wait( $overlap ) > 3500 && retry_wait( $overlap ) <= 3600 && 'draft' === get_post_status( $overlap ), 'Dispatch skip preserves the original wait and draft status.' );
 
     // A worker that dies without a result counts.
     $lost = retry_product( 'Lost worker book' );
@@ -171,9 +219,35 @@ try {
     Queue_Processor::reconcile_queue( $queue );
     retry_check( retry_wait( $lost ) > 3500, 'A lost worker counts as a try.' );
 
+    // Simulate a worker stopping between the durable failure write and its queue result.
+    $interrupted = retry_product( 'Interrupted failure write' );
+    $fail[ $interrupted ] = new RuntimeException( 'Original HTTP 429' );
+    $queue = retry_queue( [ $interrupted ] );
+    Queue_Processor::start_queue( $queue );
+    Queue_Processor::process_batch( $queue );
+    $interrupt = function( $check, $post_id, $key ) use ( $queue ) {
+        if ( $queue === $post_id && '_pdg_results' === $key ) {
+            throw new RuntimeException( 'Interrupted queue result' );
+        }
+        return $check;
+    };
+    add_filter( 'update_post_metadata', $interrupt, 10, 3 );
+    try {
+        Queue_Processor::process_product( $queue, $interrupted, 'product_description' );
+    } catch ( RuntimeException $error ) {
+        retry_check( 'Interrupted queue result' === $error->getMessage(), 'Worker stops at the queue result write.' );
+    } finally {
+        remove_filter( 'update_post_metadata', $interrupt, 10 );
+    }
+    as_unschedule_all_actions( '', [], 'pdg_queue_' . $queue );
+    Queue_Processor::reconcile_queue( $queue );
+    retry_check( retry_wait( $interrupted ) > 3500 && retry_wait( $interrupted ) <= 3600, 'Reconciliation leaves the first wait at 1 h.' );
+    $results = get_post_meta( $queue, '_pdg_results', true );
+    retry_check( false !== strpos( $results[ $interrupted . '_product_description' ]['message'], 'Original HTTP 429' ), 'Reconciliation restores the original failure message.' );
+
     // A later success clears the record.
     retry_elapse( $lost );
-    retry_run( $queue );
+    retry_run( retry_queue( [ $lost ] ) );
     retry_check( '' === get_post_meta( $lost, '_pdg_failure_product_description', true ), 'Success clears the record.' );
 
     // The site can keep a product unpublished.

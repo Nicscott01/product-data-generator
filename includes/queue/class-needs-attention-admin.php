@@ -26,16 +26,12 @@ class Needs_Attention_Admin {
     }
 
     public static function add_view( $views ) {
-        $count = count( self::product_ids() );
-        if ( $count ) {
-            $views[ self::QUERY_VAR ] = sprintf(
-                '<a href="%s"%s>%s <span class="count">(%d)</span></a>',
-                esc_url( self::list_url() ),
-                isset( $_GET[ self::QUERY_VAR ] ) ? ' class="current" aria-current="page"' : '',
-                esc_html__( 'Needs attention', 'product-data-generator' ),
-                $count
-            );
-        }
+        $views[ self::QUERY_VAR ] = sprintf(
+            '<a href="%s"%s>%s</a>',
+            esc_url( self::list_url() ),
+            isset( $_GET[ self::QUERY_VAR ] ) ? ' class="current" aria-current="page"' : '',
+            esc_html__( 'Needs attention', 'product-data-generator' )
+        );
         return $views;
     }
 
@@ -44,6 +40,7 @@ class Needs_Attention_Admin {
             $meta_query = (array) $query->get( 'meta_query' );
             $meta_query[] = [ 'key' => Failure_Tracker::FLAG, 'compare' => 'EXISTS' ];
             $query->set( 'meta_query', $meta_query );
+            $query->set( 'perm', 'readable' );
         }
     }
 
@@ -55,7 +52,7 @@ class Needs_Attention_Admin {
     }
 
     public static function post_states( $states, $post ) {
-        if ( $post && 'product' === $post->post_type ) {
+        if ( $post && 'product' === $post->post_type && current_user_can( 'read_post', $post->ID ) ) {
             $reasons = Failure_Tracker::reasons( $post->ID );
             if ( $reasons ) {
                 /* translators: %s: why the product was set aside */
@@ -66,7 +63,7 @@ class Needs_Attention_Admin {
     }
 
     public static function row_actions( $actions, $post ) {
-        if ( 'product' === $post->post_type && current_user_can( 'edit_post', $post->ID ) && Failure_Tracker::reasons( $post->ID ) ) {
+        if ( 'product' === $post->post_type && current_user_can( 'read_post', $post->ID ) && current_user_can( 'edit_post', $post->ID ) && Failure_Tracker::reasons( $post->ID ) ) {
             $actions[ self::RETRY_ACTION ] = self::retry_link( $post->ID );
         }
         return $actions;
@@ -88,19 +85,30 @@ class Needs_Attention_Admin {
     }
 
     public static function render_metabox() {
-        $ids = self::product_ids();
-        if ( ! $ids ) {
+        $products = get_posts( [
+            'post_type'      => 'product',
+            'post_status'    => [ 'publish', 'draft', 'pending', 'private', 'future' ],
+            'perm'           => 'readable',
+            'posts_per_page' => self::LIST_LIMIT,
+            'meta_key'       => Failure_Tracker::FLAG,
+        ] );
+        $products = array_filter( $products, function( $post ) {
+            return current_user_can( 'read_post', $post->ID );
+        } );
+        if ( ! $products ) {
             echo '<p class="description">' . esc_html__( 'No products are set aside.', 'product-data-generator' ) . '</p>';
             return;
         }
 
         echo '<p>' . esc_html__( 'Queues skip these products until you choose Retry or save the product.', 'product-data-generator' ) . '</p>';
         echo '<table class="widefat striped"><tbody>';
-        foreach ( array_slice( $ids, 0, self::LIST_LIMIT ) as $id ) {
+        foreach ( $products as $product ) {
+            $id = $product->ID;
+            $title = esc_html( get_the_title( $product ) );
+            $edit_url = get_edit_post_link( $id );
             printf(
-                '<tr><td><a href="%s">%s</a></td><td>%s</td><td>%s</td></tr>',
-                esc_url( (string) get_edit_post_link( $id ) ),
-                esc_html( get_the_title( $id ) ),
+                '<tr><td>%s</td><td>%s</td><td>%s</td></tr>',
+                $edit_url ? '<a href="' . esc_url( $edit_url ) . '">' . $title . '</a>' : $title,
                 esc_html( implode( '; ', Failure_Tracker::reasons( $id ) ) ),
                 current_user_can( 'edit_post', $id ) ? self::retry_link( $id ) : ''
             );
@@ -109,8 +117,7 @@ class Needs_Attention_Admin {
         printf(
             '<p><a href="%s">%s</a></p>',
             esc_url( self::list_url() ),
-            /* translators: %d: number of products set aside */
-            esc_html( sprintf( __( 'View all in Products (%d)', 'product-data-generator' ), count( $ids ) ) )
+            esc_html__( 'View all in Products', 'product-data-generator' )
         );
     }
 
@@ -124,15 +131,5 @@ class Needs_Attention_Admin {
 
     private static function list_url() {
         return admin_url( 'edit.php?post_type=product&' . self::QUERY_VAR . '=1' );
-    }
-
-    private static function product_ids() {
-        return get_posts( [
-            'post_type'      => 'product',
-            'post_status'    => [ 'publish', 'draft', 'pending', 'private', 'future' ],
-            'posts_per_page' => -1,
-            'fields'         => 'ids',
-            'meta_key'       => Failure_Tracker::FLAG,
-        ] );
     }
 }

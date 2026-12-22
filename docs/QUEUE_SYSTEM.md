@@ -35,6 +35,8 @@ Enter WP_Query arguments as a PHP array in the **Product Query** metabox:
 ]
 ```
 
+A positive `posts_per_page` limits the number of products with eligible work on each run. Preview and Start both consider products in query order and look past products with no work due until they fill the limit or reach the end.
+
 **Examples:**
 
 - Specific products: `['post__in' => [123, 456, 789]]`
@@ -168,9 +170,9 @@ Results are stored in `_pdg_results` meta field:
 
 ## Retries and "Needs attention"
 
-A failed product and template is tried 3 times: the second try is at least 1 hour later, the third at least 24 hours after that. It is then set aside. A worker that ends without a result counts as a try. Success clears the count. Queue runs and manual starts both skip work that is waiting or set aside, and a product is not published while one of the queue's templates is still failing.
+A failed product and template is tried 3 times: the second try is at least 1 hour later, the third at least 24 hours after that. It is then set aside. A worker that ends without a result counts as one try, including when it stops after saving the failure. Success clears the count. Queue runs and manual starts both skip work that is waiting or set aside. Each worker checks again before starting work. A product is not published while one of the queue's templates is still failing.
 
-Set-aside products show under **Products → Needs attention**, with the reason, and in the **Needs attention** box on each queue screen. **Retry**, or saving the product on its edit screen, clears the record.
+Set-aside products you can read show under **Products → Needs attention**, with the reason. The **Needs attention** box on each queue screen shows up to 50 products and links to the Products view. **Retry**, or saving the product on its edit screen, clears the record.
 
 ## Hooks
 
