@@ -323,8 +323,9 @@ Use filter to add formats:
 - A separate active text-generation provider, configured through Settings > Connectors
 
 No runtime Composer libraries, SDK, vendor autoloader, or provider is shipped.
-The adapter uses core's `wp_ai_client_prompt()` API. Core chooses a compatible
-model unless the site supplies `product_data_generator_model_preferences`.
+The adapter uses core's `wp_ai_client_prompt()` API. It prefers Claude Sonnet 5.6
+unless the site changes `product_data_generator_model_preferences`; core falls
+back to another compatible model.
 Temperature is omitted unless `product_data_generator_send_temperature` opts in.
 The legacy `ai_settings.model` key does not select a model.
 

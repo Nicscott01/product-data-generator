@@ -40,12 +40,15 @@ rollout, validation limits, and rollback checklist, see
 
 ### Provider and model selection
 
-By default, core selects a compatible text model from the site's configured
-providers. The plugin no longer pins an Anthropic model. Sites can supply ordered
-model IDs or `[ provider_id, model_id ]` pairs via
-`product_data_generator_model_preferences`; only use IDs advertised for that
-account. Unavailable preferences fall back to another compatible model under core's
-selection policy. If no compatible model is available, generation returns an error.
+By default the plugin prefers Claude Sonnet 5.6 (`[ 'anthropic', 'claude-sonnet-5-6' ]`).
+Newer models are not picked up until this default changes. Sites can replace it
+with ordered model IDs or `[ provider_id, model_id ]` pairs via
+`product_data_generator_model_preferences`, or return an empty array to let core
+choose. If no preference is available (for example, a site without Anthropic),
+core uses another compatible model. If no compatible model is available,
+generation returns an error. When the first preference is Claude 5 or later, the
+plugin asks for at least 4000 output tokens (thinking counts against the limit)
+and never sends temperature.
 `ai_settings.model` is retained as an unused legacy configuration key; it does
 not select a model. See [extension examples](EXTENDING.md#ai-provider-settings).
 
@@ -390,6 +393,10 @@ GNU General Public License for more details.
 ```
 
 ## Changelog
+
+### Unreleased
+- Prefer Claude Sonnet 5.6 by default; the model preference filter overrides it.
+- With a Claude 5+ preference, allow at least 4000 output tokens and omit temperature.
 
 ### 0.1.0
 - Require WordPress 7.0+ and use its public AI Client API through one shared adapter.

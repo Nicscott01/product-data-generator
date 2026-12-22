@@ -62,6 +62,8 @@ function pdg_run_queue( $queue_id ) {
 }
 
 $mode = $GLOBALS['pdg_test_mode'];
+// An unrecognised preference leaves the requested token limit alone.
+$floor = 'unavailable-preference' === $mode ? 0 : 4000;
 $is_success = in_array( $mode, [ 'success', 'unavailable-preference' ], true );
 pdg_check( 1 === preg_match( '/^7\.1(?:\.\d+)?$/', get_bloginfo( 'version' ) ), 'Tests use a WordPress 7.1 release.' );
 pdg_check( '0.1.0' === PRODUCT_DATA_GENERATOR_VERSION, 'Updated plugin bootstrapped.' );
@@ -112,7 +114,8 @@ try {
         pdg_check( [ 'template_id', 'product_id', 'generated_at' ] === array_keys( $result['metadata'] ), 'Metadata shape preserved.' );
         pdg_check( wc_get_product( $product_id )->get_description() === $result['content'], 'Helper auto-save writes description.' );
         $posts = pdg_provider_posts();
-        pdg_check( 777 === $posts[0]['body']['max_tokens'], 'Filtered maximum tokens reach provider.' );
+        pdg_check( max( 777, $floor ) === $posts[0]['body']['max_tokens'], 'Filtered token limit reaches provider, raised for Claude 5.' );
+        pdg_check( 'success' !== $mode || 'claude-sonnet-5-6' === $posts[0]['body']['model'], 'Default model preference reaches official provider.' );
         pdg_check( 'Filtered user prompt' === $posts[0]['body']['messages'][0]['content'][0]['text'], 'Filtered messages reach provider.' );
         pdg_check( ! isset( $posts[0]['body']['temperature'] ), 'Default temperature omitted on wire.' );
         pdg_check( ! empty( $events['before_generate'] ) && ! empty( $events['after_generate'] ) && ! empty( $events['before_save'] ) && ! empty( $events['after_save'] ), 'Generation/save actions fire.' );
@@ -166,6 +169,14 @@ try {
         $last = end( $posts );
         pdg_check( ! is_wp_error( $result ) && 0.4 === $last['body']['temperature'], 'Explicit temperature opt-in reaches compatible model.' );
         pdg_check( 'claude-haiku-4-5-20251001' === $last['body']['model'], 'Model preference reaches official provider.' );
+        pdg_check( 200 === $last['body']['max_tokens'], 'Older model keeps the requested token limit.' );
+
+        add_filter( 'product_data_generator_send_temperature', $opt_in );
+        ProductDataGenerator\generate_product_content( $product_id, 'product_short_description', [ 'ai_settings' => [ 'temperature' => 0.4, 'max_tokens' => 200 ] ] );
+        remove_filter( 'product_data_generator_send_temperature', $opt_in );
+        $posts = pdg_provider_posts();
+        $last = end( $posts );
+        pdg_check( 'success' !== $mode || ( 'claude-sonnet-5-6' === $last['body']['model'] && ! isset( $last['body']['temperature'] ) ), 'Temperature opt-in does not fall back from the Claude 5 default.' );
     }
 
     // Yoast's marker activates the plugin's existing SEO metadata save behavior.
@@ -196,7 +207,7 @@ try {
         pdg_check( 'fixture book' === get_post_meta( $product_id, '_yoast_wpseo_focuskw', true ), 'SEO keyword metadata saved.' );
         $posts = pdg_provider_posts();
         foreach ( array_slice( $posts, -3 ) as $post ) {
-            pdg_check( 2000 === $post['body']['max_tokens'] && ! isset( $post['body']['temperature'] ), 'Queue token limit and default temperature reach provider unchanged.' );
+            pdg_check( max( 2000, $floor ) === $post['body']['max_tokens'] && ! isset( $post['body']['temperature'] ), 'Queue token limit and default temperature reach provider.' );
             pdg_check( 'pdg-model-that-does-not-exist' !== $post['body']['model'], 'Core selects an available model when preferences are unavailable.' );
         }
     } else {

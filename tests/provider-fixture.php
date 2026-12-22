@@ -36,7 +36,9 @@ add_filter( 'pre_http_request', function( $preempt, $args, $url ) use ( $pdg_tes
     $status = 200;
     if ( false !== strpos( $url, '/models' ) ) {
         $data = [ 'data' => [
-            [ 'id' => 'claude-sonnet-5', 'type' => 'model', 'display_name' => 'Fixture Sonnet' ],
+            // The provider sorts this first, so only the plugin default selects 5.6.
+            [ 'id' => 'claude-sonnet-6', 'type' => 'model', 'display_name' => 'Fixture Newer Model' ],
+            [ 'id' => 'claude-sonnet-5-6', 'type' => 'model', 'display_name' => 'Fixture Sonnet' ],
             [ 'id' => 'claude-haiku-4-5-20251001', 'type' => 'model', 'display_name' => 'Fixture Haiku' ],
         ], 'has_more' => false ];
         if ( 'unavailable-model' === $pdg_test_mode ) {

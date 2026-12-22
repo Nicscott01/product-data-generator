@@ -96,14 +96,41 @@ check( 'Generated text' === AI_Client_Adapter::generate_text( $messages, 0.7, 34
 check( [
     [ 'using_system_instruction', [ 'System' ] ],
     [ 'with_text', [ 'User' ] ],
-    [ 'using_max_tokens', [ 345 ] ],
+    [ 'using_model_preference', [ [ 'anthropic', 'claude-sonnet-5-6' ] ] ],
+    [ 'using_max_tokens', [ 4000 ] ],
     [ 'is_supported_for_text_generation', [] ],
     [ 'generate_text', [] ],
-] === $builder->calls, 'Configure messages/tokens before checking support; no default model or temperature.' );
+] === $builder->calls, 'Default to Sonnet 5.6 with room for thinking; no temperature.' );
+
+// Claude 5+ models think by default, and thinking counts against max_tokens.
+foreach ( [
+    [ [ 'claude-opus-5-6' ], 200, 4000 ],
+    [ [ [ 'anthropic', 'claude-haiku-5-5' ] ], 1000, 4000 ],
+    [ [ 'claude-sonnet-5-6' ], 9000, 9000 ],
+    [ [ 'claude-haiku-4-5-20251001' ], 200, 200 ],
+    [ [ [ 'test-provider', 'test-model' ] ], 200, 200 ],
+    [ [], 200, 200 ],
+] as list( $preferences, $requested, $sent ) ) {
+    $builder = fresh_builder();
+    $filters['product_data_generator_model_preferences'] = function() use ( $preferences ) { return $preferences; };
+    AI_Client_Adapter::generate_text( $messages, null, $requested );
+    check( in_array( [ 'using_max_tokens', [ $sent ] ], $builder->calls, true ), 'Token limit for ' . json_encode( $preferences ) . ' is ' . $sent );
+}
+
+// Sending temperature would make core skip a Claude 5+ preference for an older model.
+foreach ( [ null, [ 'claude-opus-5-6' ], [ [ 'anthropic', 'claude-sonnet-5' ] ] ] as $preferences ) {
+    $builder = fresh_builder();
+    if ( null !== $preferences ) {
+        $filters['product_data_generator_model_preferences'] = function() use ( $preferences ) { return $preferences; };
+    }
+    $filters['product_data_generator_send_temperature'] = function() { return true; };
+    AI_Client_Adapter::generate_text( $messages, 0.4, 200 );
+    check( ! in_array( 'using_temperature', array_column( $builder->calls, 0 ), true ), 'Claude 5+ preference never gets temperature.' );
+}
 
 $builder = fresh_builder();
 $filters['product_data_generator_model_preferences'] = function( $defaults, $received ) use ( $context ) {
-    check( [] === $defaults, 'Model selection is provider agnostic.' );
+    check( [ [ 'anthropic', 'claude-sonnet-5-6' ] ] === $defaults, 'Filter receives the plugin default.' );
     check( $context === $received, 'Model filter retains exact context.' );
     return [ [ 'test-provider', 'test-model' ], 'fallback-model' ];
 };
@@ -117,7 +144,9 @@ check( in_array( [ 'using_temperature', [ 0.8 ] ], $builder->calls, true ), 'Opt
 
 $builder = fresh_builder();
 $filters['product_data_generator_send_temperature'] = function() { return true; };
+$filters['product_data_generator_model_preferences'] = function() { return []; };
 AI_Client_Adapter::generate_text( $messages, null, null );
+check( ! in_array( 'using_model_preference', array_column( $builder->calls, 0 ), true ), 'An empty filter result leaves selection to core.' );
 check( ! in_array( 'using_temperature', array_column( $builder->calls, 0 ), true ), 'Null temperature remains omitted after opt-in.' );
 check( ! in_array( 'using_max_tokens', array_column( $builder->calls, 0 ), true ), 'Null maximum tokens omitted.' );
 
@@ -157,7 +186,7 @@ check( 'pdg_ai_generation_exception' === AI_Client_Adapter::generate_text( $mess
 $builder = fresh_builder();
 AI_Generator::apply_messages_to_prompt_builder( $builder, $messages );
 AI_Generator::apply_settings_to_prompt_builder( $builder, 0.7, 321, $context );
-check( 3 === count( $builder->calls ), 'Existing public helpers delegate to the adapter.' );
+check( 4 === count( $builder->calls ), 'Existing public helpers delegate to the adapter.' );
 
 $builder = fresh_builder();
 $builder->result = new class() {

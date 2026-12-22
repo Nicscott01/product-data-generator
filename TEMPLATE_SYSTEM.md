@@ -472,9 +472,10 @@ if ( ! function_exists( 'wp_ai_client_prompt' ) ) {
 
 ## Core AI integration (0.1.0)
 
-All requests pass through `AI_Client_Adapter` to `wp_ai_client_prompt()`. Core
-selects a compatible text model from the site's configured providers. Use
-`product_data_generator_model_preferences` for model preferences; the old
+All requests pass through `AI_Client_Adapter` to `wp_ai_client_prompt()`. The
+plugin prefers Claude Sonnet 5.6, and core falls back to another compatible model
+from the site's configured providers. Use
+`product_data_generator_model_preferences` to change the preference; the old
 `ai_settings.model` key is not used. Provider installation and credentials remain
 site-owned. Temperature settings only take effect when
 `product_data_generator_send_temperature` opts in; default requests omit them.

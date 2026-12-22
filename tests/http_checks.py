@@ -102,7 +102,7 @@ try:
         check(trace["model_contexts"] == [expected_context], "Manual model filter retains original context")
         check(trace["temperature_contexts"] == [[None, expected_context]], "Manual temperature remains null")
         provider_request = [item for item in trace["requests"] if "/messages" in item["url"]][0]["body"]
-        check(provider_request["max_tokens"] == 2000 and "temperature" not in provider_request, "Manual token limit and temperature preserved on wire")
+        check(provider_request["max_tokens"] == 4000 and "temperature" not in provider_request, "Manual token limit and temperature preserved on wire")
 
     status, body = request(f"/index.php?rest_route=/product-data-generator/v1/generate/{product_id}&_wpnonce={rest_nonce}", {"template": "product_description", "auto_save": "true"})
     result = json.loads(body)

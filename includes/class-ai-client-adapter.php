@@ -11,6 +11,12 @@ defined( 'ABSPATH' ) || exit;
 
 class AI_Client_Adapter {
 
+    /** Model preferred when the site does not filter the preferences. */
+    const DEFAULT_MODEL = [ 'anthropic', 'claude-sonnet-5-6' ];
+
+    /** Smallest output limit for Claude 5+ models, whose thinking counts against it. */
+    const THINKING_MIN_MAX_TOKENS = 4000;
+
     /**
      * Generate text using the site's configured providers.
      *
@@ -116,16 +122,20 @@ class AI_Client_Adapter {
      * @param array      $context Request context.
      */
     public static function apply_settings_to_prompt_builder( $prompt_builder, $temperature = null, $max_tokens = null, array $context = [] ) {
-        self::apply_model_preferences_to_prompt_builder( $prompt_builder, $context );
+        $preferences = self::apply_model_preferences_to_prompt_builder( $prompt_builder, $context );
+        $is_claude_5 = self::prefers_claude_5_or_later( $preferences );
 
         if ( null !== $max_tokens ) {
-            $prompt_builder->using_max_tokens( (int) $max_tokens );
+            $max_tokens = (int) $max_tokens;
+            $prompt_builder->using_max_tokens( $is_claude_5 ? max( $max_tokens, self::THINKING_MIN_MAX_TOKENS ) : $max_tokens );
         }
 
         /**
          * Filter whether Product Data Generator sends temperature to the AI client.
          *
          * Default false avoids models that now reject `temperature` as deprecated.
+         * It is never sent when the first preferred model is Claude 5 or later:
+         * core would skip that preference for an older model that accepts it.
          *
          * @param bool       $send_temperature Whether to send temperature.
          * @param float|null $temperature Temperature value.
@@ -133,16 +143,26 @@ class AI_Client_Adapter {
          */
         $send_temperature = (bool) apply_filters( 'product_data_generator_send_temperature', false, $temperature, $context );
 
-        if ( $send_temperature && null !== $temperature ) {
+        if ( $send_temperature && null !== $temperature && ! $is_claude_5 ) {
             $prompt_builder->using_temperature( (float) $temperature );
         }
     }
 
+    /** Whether the first preferred model is from the Claude 5 generation or later. */
+    private static function prefers_claude_5_or_later( array $preferences ) {
+        $first = reset( $preferences );
+        $model = is_array( $first ) ? end( $first ) : $first;
+
+        return is_string( $model ) && 1 === preg_match( '/^claude-[a-z]+-(?:[5-9]|[1-9]\d)(?:-|$)/', $model );
+    }
+
     /**
-     * Apply site-owned model preferences; core selects a compatible model by default.
+     * Apply model preferences. Core falls back to another compatible model when
+     * none of them is available.
      *
      * @param object $prompt_builder Prompt builder instance.
      * @param array  $context Request context.
+     * @return array Preferences in priority order.
      */
     private static function apply_model_preferences_to_prompt_builder( $prompt_builder, array $context = [] ) {
         /**
@@ -151,12 +171,13 @@ class AI_Client_Adapter {
          * Values follow WP AI Client's `using_model_preference()` format: model IDs
          * as strings, or [ provider ID, model ID ] tuples advertised by that provider.
          *
-         * @param array $model_preferences Preferred models in priority order.
+         * @param array $model_preferences Preferred models in priority order. Return
+         *                                 an empty array to let core choose.
          * @param array $context Request context.
          */
         $model_preferences = apply_filters(
             'product_data_generator_model_preferences',
-            [],
+            [ self::DEFAULT_MODEL ],
             $context
         );
 
@@ -164,11 +185,11 @@ class AI_Client_Adapter {
             throw new \InvalidArgumentException( 'product_data_generator_model_preferences must return an array of model IDs or provider/model pairs.' );
         }
 
-        if ( empty( $model_preferences ) ) {
-            return;
+        if ( ! empty( $model_preferences ) ) {
+            $prompt_builder->using_model_preference( ...$model_preferences );
         }
 
-        $prompt_builder->using_model_preference( ...$model_preferences );
+        return $model_preferences;
     }
 
 }
