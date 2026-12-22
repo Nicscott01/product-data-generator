@@ -35,6 +35,8 @@ Enter WP_Query arguments as a PHP array in the **Product Query** metabox:
 ]
 ```
 
+A positive `posts_per_page` limits the number of products with eligible work on each run. Preview and Start both consider products in query order and look past products with no work due until they fill the limit or reach the end.
+
 **Examples:**
 
 - Specific products: `['post__in' => [123, 456, 789]]`
@@ -58,7 +60,6 @@ In the **Generation Settings** metabox:
 
 - **Batch Size**: Number of products to process at once (default: 5)
 - **Delay Between Batches**: Seconds to wait between batches (default: 2)
-- **Retry Failed**: Attempt to regenerate failed items (future feature)
 
 ### Preview & Start
 
@@ -167,7 +168,29 @@ Results are stored in `_pdg_results` meta field:
 1. Edit the queue
 2. Click **Start Queue** again
 
+## Retries and "Needs attention"
+
+A failed product and template is tried 3 times: the second try is at least 1 hour later, the third at least 24 hours after that. It is then set aside. A worker that ends without a result counts as one try, including when it stops after saving the failure. Success clears the count. Queue runs and manual starts both skip work that is waiting or set aside. Each worker checks again before starting work. A product is not published while one of the queue's templates is still failing.
+
+Set-aside products you can read show under **Products → Needs attention**, with the reason. The **Needs attention** box on each queue screen shows up to 50 products and links to the Products view. **Retry**, or saving the product on its edit screen, clears the record.
+
 ## Hooks
+
+**Retry control (for add-on plugins):**
+
+```php
+// From pdg_queue_fetch_data: set the product aside now, without further tries.
+class My_No_Match extends RuntimeException {
+    public function pdg_do_not_retry() { return true; }
+}
+
+// Return false to generate content but skip the queue's post actions (publishing).
+// This can run in a later request than the fetch, so decide from stored product data.
+apply_filters( 'product_data_generator_queue_apply_post_actions', true, $product_id, $queue_id, $post_actions );
+
+// Forget a product's failures so queues try it again.
+do_action( 'product_data_generator_clear_failures', $product_id );
+```
 
 ### Actions
 
@@ -258,7 +281,6 @@ AI API calls are made sequentially with delays:
 - `_pdg_template_config`: Template settings (array)
 - `_pdg_batch_size`: Products per batch (int)
 - `_pdg_delay`: Seconds between batches (int)
-- `_pdg_retry_failed`: Retry failed items (bool)
 - `_pdg_work_items`: Remaining work (array)
 - `_pdg_progress`: Progress tracking (array)
 - `_pdg_results`: Results log (array)
@@ -267,6 +289,8 @@ AI API calls are made sequentially with delays:
 ### Product Meta Fields
 
 - `_pdg_generations`: Template generation timestamps (array)
+- `_pdg_failure_{template_id}`: Failed tries for one template (array)
+- `_pdg_needs_attention`: Present while any template is set aside (timestamp)
 
 ## Security
 
@@ -279,7 +303,6 @@ AI API calls are made sequentially with delays:
 
 - Concurrent queue support (multiple queues)
 - Email notifications
-- Retry failed generations automatically
 - Export results to CSV
 - Schedule queues for later execution
 - Template dependencies (generate A before B)

@@ -31,6 +31,8 @@ Users can select which tasks to run via checkboxes in queue UI:
 - **Replace Featured Image** - Image upgrade logic, deletes old images
 - **Generate AI Content** - Template-based AI generation (uses credits)
 
+A pre-task that throws is retried with backoff. To fail it for good, or to hold a product back from publishing, see "Retries and Needs attention" in `docs/QUEUE_SYSTEM.md`.
+
 ## Bookshop Plugin Integration
 
 ### Hooks Registered

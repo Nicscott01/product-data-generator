@@ -89,32 +89,19 @@ class Queue_Processor {
             return new \WP_Error( 'no_templates', __( 'No templates selected.', 'product-data-generator' ) );
         }
 
-        // Query products
-        $query_args['fields'] = 'ids';
-        
-        // Only override posts_per_page if not already set
-        if ( ! isset( $query_args['posts_per_page'] ) ) {
-            $query_args['posts_per_page'] = -1;
-        }
-        
-        $product_ids = get_posts( $query_args );
-
-        if ( empty( $product_ids ) ) {
-            return new \WP_Error( 'no_products', __( 'No products found matching the query.', 'product-data-generator' ) );
-        }
-
         // Calculate total generations accounting for skip logic
         $total_generations = 0;
+        $product_count = 0;
         $preview_products = [];
         $preview_limit = 10;
-        $draft_mode = Settings::is_draft_mode();
+        $found_products = false;
+        $held = 0;
 
-        foreach ( $product_ids as $index => $product_id ) {
-            $product_generations = self::work_for_product( $product_id, $enabled_templates, $draft_mode );
+        foreach ( self::select_products( $query_args, $enabled_templates, Settings::is_draft_mode(), $found_products, $held ) as $product_id => $product_generations ) {
             $total_generations += count( $product_generations );
 
             // Add to preview
-            if ( $index < $preview_limit ) {
+            if ( $product_count < $preview_limit ) {
                 $product = wc_get_product( $product_id );
                 
                 $preview_products[] = [
@@ -124,11 +111,16 @@ class Queue_Processor {
                     'edit_link'  => get_edit_post_link( $product_id ),
                 ];
             }
+            ++$product_count;
+        }
+
+        if ( ! $found_products ) {
+            return new \WP_Error( 'no_products', __( 'No products found matching the query.', 'product-data-generator' ) );
         }
 
         // Cache preview for later use
         $preview_data = [
-            'product_count'      => count( $product_ids ),
+            'product_count'      => $product_count,
             'template_count'     => count( $enabled_templates ),
             'total_generations'  => $total_generations,
             'preview_products'   => $preview_products,
@@ -193,26 +185,13 @@ class Queue_Processor {
             return new \WP_Error( 'no_templates', __( 'No templates selected.', 'product-data-generator' ) );
         }
 
-        // Get products
-        $query_args['fields'] = 'ids';
-        
-        // Only override posts_per_page if not already set
-        if ( ! isset( $query_args['posts_per_page'] ) ) {
-            $query_args['posts_per_page'] = -1;
-        }
-        
-        $product_ids = get_posts( $query_args );
-
-        if ( empty( $product_ids ) ) {
-            return new \WP_Error( 'no_products', __( 'No products found matching the query.', 'product-data-generator' ) );
-        }
-
-        // Calculate total work items accounting for skip logic
         $work_items = [];
         $draft_mode = Settings::is_draft_mode();
-        
-        foreach ( $product_ids as $product_id ) {
-            foreach ( self::work_for_product( $product_id, $enabled_templates, $draft_mode ) as $template_id ) {
+        $held = 0;
+        $found_products = false;
+
+        foreach ( self::select_products( $query_args, $enabled_templates, $draft_mode, $found_products, $held ) as $product_id => $work ) {
+            foreach ( $work as $template_id ) {
                 $work_items[] = [
                     'product_id'  => $product_id,
                     'template_id' => $template_id,
@@ -220,7 +199,14 @@ class Queue_Processor {
             }
         }
 
+        if ( ! $found_products ) {
+            return new \WP_Error( 'no_products', __( 'No products found matching the query.', 'product-data-generator' ) );
+        }
+
         if ( empty( $work_items ) ) {
+            if ( $held ) {
+                return new \WP_Error( 'no_work', __( 'No work to do now. Some items are set aside under "Needs attention" or waiting to be retried.', 'product-data-generator' ) );
+            }
             return new \WP_Error( 'no_work', __( 'No work to do. All selected templates may already be generated.', 'product-data-generator' ) );
         }
 
@@ -264,7 +250,109 @@ class Queue_Processor {
         return true;
     }
 
-    private static function work_for_product( $product_id, array $templates, $draft_mode ) {
+    /** Share selection between Preview and Start, counting only eligible products toward a cap. */
+    private static function select_products( array $args, array $templates, $draft_mode, &$found_products, &$held ) {
+        $cap = self::product_cap( $args );
+        $selected = 0;
+        foreach ( self::candidate_products( $args, $cap ) as $product_id ) {
+            $found_products = true;
+            $work = self::work_for_product( $product_id, $templates, $draft_mode, $held );
+            if ( $cap > 0 && ! $work ) {
+                continue;
+            }
+            yield $product_id => $work;
+            if ( ++$selected === $cap ) {
+                return;
+            }
+        }
+    }
+
+    /** Use WordPress's page-size overrides when they apply to the configured query. */
+    private static function product_cap( array $args ) {
+        if ( ! empty( $args['nopaging'] ) ) {
+            return -1;
+        }
+        if ( ! empty( $args['posts_per_archive_page'] ) ) {
+            $query = new \WP_Query();
+            $query->parse_query( $args );
+            if ( $query->is_archive() || $query->is_search() ) {
+                return (int) $args['posts_per_archive_page'];
+            }
+        }
+        return (int) ( ! empty( $args['showposts'] ) ? $args['showposts'] : $args['posts_per_page'] );
+    }
+
+    /** Read past ineligible products without loading the entire ordered candidate set. */
+    private static function candidate_products( array $args, $cap ) {
+        $args['fields'] = 'ids';
+        if ( $cap <= 0 ) {
+            yield from get_posts( $args );
+            return;
+        }
+
+        $offset = isset( $args['offset'] ) && is_numeric( $args['offset'] )
+            ? absint( $args['offset'] )
+            : max( 0, (int) ( $args['paged'] ?? 1 ) - 1 ) * $cap;
+        if ( ! empty( $args['include'] ) ) {
+            $args['post__in'] = wp_parse_id_list( $args['include'] );
+            unset( $args['include'], $args['exclude'] );
+        }
+        unset( $args['showposts'], $args['posts_per_archive_page'] );
+
+        $orderby = array_key_exists( 'orderby', $args ) ? $args['orderby'] : 'date';
+        $order = $args['order'] ?? 'DESC';
+        $order_keys = is_array( $orderby ) ? array_keys( $orderby ) : explode( ' ', urldecode( (string) $orderby ) );
+        $native_order = 'relevance' === $orderby || ( ! empty( $args['s'] ) && empty( $orderby ) );
+        foreach ( $order_keys as $key ) {
+            $native_order = $native_order || 0 === stripos( $key, 'rand' );
+        }
+        if ( $native_order ) {
+            // Keep WordPress search relevance and avoid reshuffling random results between pages.
+            $args['posts_per_page'] = -1;
+            yield from array_slice( get_posts( $args ), $offset );
+            return;
+        }
+
+        if ( ! is_array( $orderby ) ) {
+            // WordPress orders these by the position in the configured list.
+            if ( in_array( $orderby, [ 'post__in', 'post_name__in', 'post_parent__in' ], true ) ) {
+                $order = 'ASC';
+            }
+            $orderby = array_fill_keys( '' === $orderby || null === $orderby ? [ 'date' ] : $order_keys, $order );
+        }
+        $args['orderby'] = $orderby + [ 'ID' => $order ];
+        $args['posts_per_page'] = 50;
+        $args['nopaging'] = false;
+        do {
+            $args['offset'] = $offset;
+            $ids = get_posts( $args );
+            yield from $ids;
+            $offset += count( $ids );
+        } while ( count( $ids ) === $args['posts_per_page'] );
+    }
+
+    /**
+     * Work still due for a product, leaving out failures that are set aside or waiting.
+     *
+     * @param int   $product_id Product ID.
+     * @param array $templates Enabled templates.
+     * @param bool  $draft_mode Whether drafts are generated.
+     * @param int   $held Incremented for each item left out.
+     * @return string[]
+     */
+    private static function work_for_product( $product_id, array $templates, $draft_mode, &$held = 0 ) {
+        $work = [];
+        foreach ( self::unfinished_work( $product_id, $templates, $draft_mode ) as $work_id ) {
+            if ( Failure_Tracker::is_blocked( $product_id, $work_id ) ) {
+                ++$held;
+            } else {
+                $work[] = $work_id;
+            }
+        }
+        return $work;
+    }
+
+    private static function unfinished_work( $product_id, array $templates, $draft_mode ) {
         $work = [];
         if ( ! $draft_mode ) {
             $generation_meta = get_post_meta( $product_id, '_pdg_generations', true );
@@ -422,7 +510,16 @@ class Queue_Processor {
         if ( ! $queue || $queue->post_status !== 'pdg_processing' ) {
             return; // Queue was paused or deleted
         }
-        if ( null !== $draft_run_token && $draft_run_token !== get_post_meta( $queue_id, '_pdg_run_token', true ) ) {
+        $run_token = (string) get_post_meta( $queue_id, '_pdg_run_token', true );
+        if ( null !== $draft_run_token && $draft_run_token !== $run_token ) {
+            return;
+        }
+        if ( Failure_Tracker::was_recorded_in_run( $product_id, $template_id, $run_token ) ) {
+            // Reconciliation can recover a failure whose queue result was lost.
+            return;
+        }
+        if ( Failure_Tracker::is_blocked( $product_id, $template_id ) ) {
+            self::log_result( $queue_id, $product_id, $template_id, null, __( 'Skipped (waiting or set aside)', 'product-data-generator' ), true );
             return;
         }
 
@@ -456,7 +553,6 @@ class Queue_Processor {
 
         // Run pre-generation tasks (only once per product, not per template)
         // Use transient to track across multiple Action Scheduler executions
-        $run_token = (string) get_post_meta( $queue_id, '_pdg_run_token', true );
         $processed_key = 'pdg_processed_' . md5( $queue_id . '|' . $product_id . '|' . $run_token );
         $processing_key = 'pdg_processing_' . md5( $queue_id . '|' . $product_id . '|' . $run_token );
         $already_processed = get_transient( $processed_key );
@@ -473,6 +569,7 @@ class Queue_Processor {
                 $product_state['pre_tasks_ran'] = true;
                 $product_state['pre_task_failed'] = is_wp_error( $pre_task_result );
                 $product_state['pre_task_message'] = is_wp_error( $pre_task_result ) ? $pre_task_result->get_error_message() : '';
+                $product_state['pre_task_do_not_retry'] = is_wp_error( $pre_task_result ) && $pre_task_result->get_error_data();
 
                 self::save_product_state( $queue_id, $product_id, $product_state );
 
@@ -487,7 +584,7 @@ class Queue_Processor {
 
         if ( ! empty( $product_state['pre_task_failed'] ) ) {
             /* translators: %s: pre-processing error message */
-            self::log_result( $queue_id, $product_id, $template_id, false, sprintf( __( 'Pre-processing failed: %s', 'product-data-generator' ), $product_state['pre_task_message'] ) );
+            self::log_result( $queue_id, $product_id, $template_id, false, sprintf( __( 'Pre-processing failed: %s', 'product-data-generator' ), $product_state['pre_task_message'] ), false, ! empty( $product_state['pre_task_do_not_retry'] ) );
             return;
         }
 
@@ -700,11 +797,11 @@ class Queue_Processor {
      * @param int $queue_id Queue post ID
      * @param int $product_id Product ID
      * @param string $template_id Template ID
-     * @param bool $success Whether generation succeeded
+     * @param bool|null $success Whether generation succeeded, or null for a skip that preserves failures
      * @param string $message Result message
      * @param bool $skipped Whether this was skipped
      */
-    private static function log_result( $queue_id, $product_id, $template_id, $success, $message, $skipped = false ) {
+    private static function log_result( $queue_id, $product_id, $template_id, $success, $message, $skipped = false, $do_not_retry = false ) {
         $results = get_post_meta( $queue_id, '_pdg_results', true );
         
         if ( ! is_array( $results ) ) {
@@ -712,6 +809,14 @@ class Queue_Processor {
         }
 
         $result_key = $product_id . '_' . $template_id;
+
+        if ( true === $success ) {
+            Failure_Tracker::succeeded( $product_id, $template_id );
+        } elseif ( false === $success ) {
+            $run_token = (string) get_post_meta( $queue_id, '_pdg_run_token', true );
+            $message = Failure_Tracker::record( $product_id, $template_id, $run_token, $message, $do_not_retry );
+        }
+        $success = false !== $success;
         
         $results[ $result_key ] = [
             'product_id'  => $product_id,
@@ -848,6 +953,7 @@ class Queue_Processor {
     private static function reconcile_queue_results( $queue_id ) {
         $results = get_post_meta( $queue_id, '_pdg_results', true );
         $states  = get_post_meta( $queue_id, '_pdg_product_states', true );
+        $run_token = (string) get_post_meta( $queue_id, '_pdg_run_token', true );
 
         if ( ! is_array( $results ) ) {
             $results = [];
@@ -892,12 +998,16 @@ class Queue_Processor {
                             'timestamp'   => current_time( 'timestamp' ),
                         ];
                     } else {
+                        $message = Failure_Tracker::record(
+                            (int) $product_id, $template_id, $run_token,
+                            __( 'Queue worker finished without recording a result.', 'product-data-generator' )
+                        );
                         $results[ $result_key ] = [
                             'product_id'  => (int) $product_id,
                             'template_id' => $template_id,
                             'success'     => false,
                             'skipped'     => false,
-                            'message'     => __( 'Queue worker finished without recording a result.', 'product-data-generator' ),
+                            'message'     => $message,
                             'timestamp'   => current_time( 'timestamp' ),
                         ];
                         $reconciled_missing++;
@@ -1139,7 +1249,9 @@ class Queue_Processor {
                 do_action( 'pdg_queue_replace_image', $product_id, $task_options, $queue_id );
             }
         } catch ( \Throwable $throwable ) {
-            return new \WP_Error( 'pre_processing_failed', $throwable->getMessage() );
+            // A pre-task marks a definite failure with a pdg_do_not_retry() method, so it needs no PDG class.
+            $do_not_retry = is_callable( [ $throwable, 'pdg_do_not_retry' ] ) && $throwable->pdg_do_not_retry();
+            return new \WP_Error( 'pre_processing_failed', $throwable->getMessage(), $do_not_retry );
         }
 
         return true;
@@ -1244,6 +1356,26 @@ class Queue_Processor {
             : [];
 
         if ( empty( $change_status['enabled'] ) ) {
+            return true;
+        }
+
+        // Do not publish a product while one of this queue's templates is still failing.
+        $templates = array_keys( array_filter( (array) get_post_meta( $queue_id, '_pdg_template_config', true ), function( $config ) {
+            return ! empty( $config['enabled'] );
+        } ) );
+        if ( Failure_Tracker::has_failures( $product_id, $templates ) ) {
+            return true;
+        }
+
+        /**
+         * Filters whether the queue's post actions run for a product.
+         *
+         * @param bool  $apply Whether to run them.
+         * @param int   $product_id Product ID.
+         * @param int   $queue_id Queue post ID.
+         * @param array $post_actions Configured post actions.
+         */
+        if ( ! apply_filters( 'product_data_generator_queue_apply_post_actions', true, $product_id, $queue_id, $post_actions ) ) {
             return true;
         }
 

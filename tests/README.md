@@ -74,6 +74,12 @@ The draft suite covers draft storage and visibility, stale approval, staff
 edits, regeneration instructions, Rank Math and Yoast metadata, alt text, and
 rate-limited queue work.
 
+Retry limits and the "Needs attention" list:
+
+```sh
+PDG_TEST_MODE=success wp --path=/disposable/site eval-file tests/retries.php
+```
+
 Run the web server in a separate terminal:
 
 ```sh

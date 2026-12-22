@@ -229,6 +229,8 @@ try {
     } else {
         pdg_check( $before === $timestamps, 'Failed queue never changes generation timestamps.' );
         pdg_check( empty( $events['content_generated'] ), 'Failed queue never runs product saves.' );
+        pdg_check( is_wp_error( Queue_Processor::start_queue( $queue_id ) ), 'Just-failed work waits before its next try.' );
+        do_action( 'product_data_generator_clear_failures', $product_id );
         pdg_check( true === Queue_Processor::start_queue( $queue_id ), 'Failed queue can be restarted.' );
         pdg_run_queue( $queue_id );
         pdg_check( 'pdg_failed' === get_post_status( $queue_id ), 'Retry stays bounded and reconciles.' );
@@ -242,6 +244,7 @@ try {
     pdg_check( $progress === get_post_meta( $queue_id, '_pdg_progress', true ), 'Repeated reconciliation is idempotent.' );
 
     // An interrupted worker must become a failed result, never a phantom success.
+    do_action( 'product_data_generator_clear_failures', $product_id );
     $lost_id = pdg_new_queue( $product_id, [ 'product_description' ] );
     pdg_check( true === Queue_Processor::start_queue( $lost_id ), 'Recovery fixture starts.' );
     update_post_meta( $lost_id, '_pdg_work_items', [] );
