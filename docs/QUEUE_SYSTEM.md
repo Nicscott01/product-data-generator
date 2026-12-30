@@ -5,7 +5,7 @@ The Bulk Generation Queue system allows you to generate AI content for multiple 
 ## Features
 
 - **Background Processing**: Uses WooCommerce's Action Scheduler for reliable background job execution
-- **Flexible Product Selection**: Use WP_Query arguments to select products
+- **Product Selection**: Pick by status, category, product, stock, custom field and limit
 - **Per-Template Control**: Configure each template individually with:
   - Enable/disable toggle
   - Skip if already generated (per-template)
@@ -23,25 +23,28 @@ The Bulk Generation Queue system allows you to generate AI content for multiple 
 2. Click **Add New Queue**
 3. Give your queue a descriptive title
 
-### Configuring Query
+### Picking Products
 
-Enter WP_Query arguments as a PHP array in the **Product Query** metabox:
+Fill in the fields in the **Products** metabox, then save the queue. A product
+must match every field you fill in.
 
-```php
-[
-  'post_type' => 'product',
-  'posts_per_page' => -1,
-  'post_status' => 'publish',
-]
-```
+| Field | Picks |
+|---|---|
+| Status | Any of the ticked statuses. With none ticked, published only. |
+| Categories | Products in any of them, or their subcategories. |
+| Specific products | Those products, in the order chosen. |
+| Stock | One stock status. |
+| Custom field equals | Products whose custom field has exactly that value, for example `_wclsi_sync` = `1`. |
+| Limit | At most this many products with work due per run. A limit alone picks nothing. |
 
-A positive `posts_per_page` limits the number of products with eligible work on each run. Preview and Start both consider products in query order and look past products with no work due until they fill the limit or reach the end.
+A queue with no field filled in picks no products.
 
-**Examples:**
+Preview and Start use the saved fields. With a limit, both look past products with
+no work due until they fill it or reach the end.
 
-- Specific products: `['post__in' => [123, 456, 789]]`
-- By category: `['tax_query' => [['taxonomy' => 'product_cat', 'terms' => 'books']]]`
-- In stock only: `['meta_query' => [['key' => '_stock_status', 'value' => 'instock']]]`
+**Queues saved by earlier releases** used a free-form query. They show **Choose
+products again** and will not preview or start until products are picked and the
+queue is updated. A schedule can still exist for it, but each run refuses to start. The old text is shown read-only and kept.
 
 ### Selecting Templates
 
@@ -277,7 +280,8 @@ AI API calls are made sequentially with delays:
 
 ### Queue Meta Fields
 
-- `_pdg_query_args`: WP_Query arguments (string)
+- `_pdg_product_picks`: Product fields (array)
+- `_pdg_query_args`: Text saved by earlier releases, shown read-only and never used
 - `_pdg_template_config`: Template settings (array)
 - `_pdg_batch_size`: Products per batch (int)
 - `_pdg_delay`: Seconds between batches (int)
@@ -296,7 +300,7 @@ AI API calls are made sequentially with delays:
 
 - Requires `manage_woocommerce` capability
 - Nonce verification on all AJAX requests
-- Query args evaluated in controlled context
+- Products are picked from fixed fields
 - Product/template validation before processing
 
 ## Future Enhancements

@@ -89,20 +89,24 @@ try:
 
     for template, field in [("product_description", "post_content"), ("product_short_description", "post_excerpt")]:
         payload["template_id"] = template
+        before = snapshot()
         status, body = request("/wp-admin/admin-ajax.php", payload)
         result = json.loads(body)
         check(status == 200 and result["success"] is True, f"Manual generation: {template}")
-        check(set(result["data"]) == {"content", "template_id", "generated_at"}, "Manual JSON shape preserved")
-        saved = wp("eval", f"echo get_post_field('{field}', {product_id});")
-        check(saved == result["data"]["content"], f"Manual save: {field}")
-        timestamps = json.loads(wp("post", "meta", "get", product_id, "_pdg_generations", "--format=json"))
-        check(template in timestamps, "Successful manual generation records timestamp")
+        check(set(result["data"]) == {"content", "template_id", "needs_apply"}, "Manual JSON shape")
+        check(before == snapshot(), f"Manual generation writes nothing: {field}")
         trace = json.loads(wp("option", "get", "pdg_test_last_request", "--format=json"))
         expected_context = {"source": "admin_ajax", "template_id": template, "product_id": int(product_id)}
         check(trace["model_contexts"] == [expected_context], "Manual model filter retains original context")
         check(trace["temperature_contexts"] == [[None, expected_context]], "Manual temperature remains null")
         provider_request = [item for item in trace["requests"] if "/messages" in item["url"]][0]["body"]
         check(provider_request["max_tokens"] == 4000 and "temperature" not in provider_request, "Manual token limit and temperature preserved on wire")
+        status, body = request("/wp-admin/admin-ajax.php", {**payload, "action": "pdg_apply_content", "content": result["data"]["content"]})
+        applied = json.loads(body)
+        check(status == 200 and applied["success"] is True, f"Apply: {template}")
+        check(wp("eval", f"echo get_post_field('{field}', {product_id});") == applied["data"]["content"], f"Apply saves: {field}")
+        timestamps = json.loads(wp("post", "meta", "get", product_id, "_pdg_generations", "--format=json"))
+        check(template in timestamps, "Apply records the generated timestamp")
 
     status, body = request(f"/index.php?rest_route=/product-data-generator/v1/generate/{product_id}&_wpnonce={rest_nonce}", {"template": "product_description", "auto_save": "true"})
     result = json.loads(body)

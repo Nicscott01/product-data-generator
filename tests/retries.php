@@ -25,7 +25,7 @@ function retry_product( $name ) {
 }
 function retry_queue( array $products, array $templates = [ 'product_description' ], $skip = true ) {
     $id = wp_insert_post( [ 'post_type' => 'pdg_queue', 'post_status' => 'pdg_pending', 'post_title' => 'PDG retry fixture' ] );
-    update_post_meta( $id, '_pdg_query_args', "['post_status' => 'any', 'post__in' => [" . implode( ',', $products ) . "]]" );
+    update_post_meta( $id, '_pdg_product_picks', [ 'statuses' => [ 'publish', 'draft', 'private' ], 'ids' => $products ] );
     update_post_meta( $id, '_pdg_template_config', array_fill_keys( $templates, [ 'enabled' => true, 'skip_if_generated' => $skip ] ) );
     update_post_meta( $id, '_pdg_task_options', [ 'fetch_data' => true, 'replace_image' => false, 'generate_content' => true ] );
     update_post_meta( $id, '_pdg_post_actions', [ 'change_post_status' => [ 'enabled' => true, 'status' => 'publish' ] ] );
@@ -188,7 +188,7 @@ try {
     $ordered[] = $capped;
     $ordered[] = $other;
     $queue = retry_queue( $ordered );
-    update_post_meta( $queue, '_pdg_query_args', "['post_status' => 'any', 'post__in' => [" . implode( ',', $ordered ) . "], 'orderby' => 'post__in', 'posts_per_page' => 1]" );
+    update_post_meta( $queue, '_pdg_product_picks', [ 'statuses' => [ 'draft' ], 'ids' => $ordered, 'limit' => 1 ] );
     $preview = Queue_Processor::preview_queue( $queue );
     retry_check( 1 === $preview['total_generations'] && $capped === (int) $preview['preview_products'][0]['id'], 'Preview and Start agree on the first eligible product.' );
     retry_check( true === retry_run( $queue ), 'Capped start finds work beyond set-aside and already-generated products.' );

@@ -482,7 +482,13 @@ For each template, the metabox shows:
 
 ### Default Template Behavior
 
-In auto-save mode, built-in templates apply content to these fields:
+In the product editor, **Generate** saves nothing for the built-in templates and
+does not fire `product_data_generator_content_generated` for them; **Apply to
+Product** saves the text. Queues still fire the hook, and custom templates behave
+as before. REST `generate` requires edit rights to the product.
+
+On Apply, in queues and with `auto_save`, built-in templates clean the content
+and write these fields:
 - `product_description` → Product description field
 - `product_short_description` → Short description field
 - `product_seo` → Rank Math or Yoast SEO fields when the response contains SEO JSON

@@ -49,7 +49,13 @@ To reproduce in a new temporary directory:
 for scenario in success missing-provider missing-credentials invalid-credentials unavailable-model unavailable-preference generation-401 generation-500 disabled; do
     PDG_TEST_MODE="$scenario" wp --path=/private/tmp/pdg-wp71-compat/wordpress eval-file tests/wordpress.php || exit
 done
+wp --path=/private/tmp/pdg-wp71-compat/wordpress eval-file tests/products.php
+wp --path=/private/tmp/pdg-wp71-compat/wordpress eval-file tests/retries.php
 ```
+
+`products.php` covers the queue product fields, queues saved before them, Generate
+and Apply, HTML cleaning and product permissions. `wordpress.php` needs WordPress
+7.0 or newer.
 
 The suite uses real core prompt builders, the official provider's discovery,
 authentication, serialization, response parsing, and errors; actual WooCommerce

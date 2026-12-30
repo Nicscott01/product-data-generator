@@ -23,8 +23,9 @@ class Admin_UI {
         // Enqueue admin scripts
         add_action( 'admin_enqueue_scripts', [ __CLASS__, 'enqueue_scripts' ] );
 
-        // AJAX handler for generating content
+        // AJAX handlers for generating and applying content
         add_action( 'wp_ajax_pdg_generate_content', [ __CLASS__, 'ajax_generate_content' ] );
+        add_action( 'wp_ajax_pdg_apply_content', [ __CLASS__, 'ajax_apply_content' ] );
     }
 
     /**
@@ -254,8 +255,13 @@ class Admin_UI {
         }
 
         try {
-            // Set the product on the template
+            $built_in = Auto_Save_Handler::is_built_in( $template_id );
+            $template = clone $template;
             $template->set_product( $product );
+            if ( 'product_seo' === $template_id ) {
+                // Ask for the JSON that Apply saves, not page copy.
+                $template->set_context( [ 'pdg_draft_seo_fields' => Draft_Fields::for_template( $template_id ) ] );
+            }
 
             // Get the messages for AI
             $messages = $template->get_messages();
@@ -285,13 +291,20 @@ class Admin_UI {
                 ] );
             }
 
-            // Update generation timestamp
-            $generation_meta = get_post_meta( $product_id, '_pdg_generations', true );
-            if ( ! is_array( $generation_meta ) ) {
-                $generation_meta = [];
+            // Built-in fields change only when someone applies the text.
+            if ( $built_in ) {
+                $clean = Auto_Save_Handler::clean( $template_id, $result );
+                if ( is_wp_error( $clean ) ) {
+                    wp_send_json_error( [ 'message' => $clean->get_error_message() ] );
+                }
+                wp_send_json_success( [
+                    'content'     => is_array( $clean ) ? wp_json_encode( $clean, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE ) : $clean,
+                    'template_id' => $template_id,
+                    'needs_apply' => true,
+                ] );
             }
-            $generation_meta[ $template_id ] = current_time( 'timestamp' );
-            update_post_meta( $product_id, '_pdg_generations', $generation_meta );
+
+            Auto_Save_Handler::record_generated( $product_id, $template_id );
 
             // Fire action hook for custom handling
             do_action( 'product_data_generator_content_generated', $result, $template_id, $product_id );
@@ -316,183 +329,43 @@ class Admin_UI {
     }
 
     /**
-     * Add generate buttons to product edit screen (deprecated - keeping for backwards compatibility)
-     *
-     * @param \WP_Post $post Post object
+     * AJAX handler that saves one built-in field
      */
-    public static function add_generate_buttons( $post ) {
+    public static function ajax_apply_content() {
+        check_ajax_referer( 'pdg_generate_nonce', 'nonce' );
+
+        $product_id = isset( $_POST['product_id'] ) ? absint( $_POST['product_id'] ) : 0;
+        $template_id = isset( $_POST['template_id'] ) ? sanitize_text_field( wp_unslash( $_POST['template_id'] ) ) : '';
+        $content = isset( $_POST['content'] ) && is_string( $_POST['content'] ) ? wp_unslash( $_POST['content'] ) : '';
+
+        if ( ! $product_id || ! current_user_can( 'edit_post', $product_id ) ) {
+            wp_send_json_error( [ 'message' => __( 'You do not have permission to edit this product.', 'product-data-generator' ) ] );
+        }
         if ( Settings::is_draft_mode() ) {
-            return;
+            wp_send_json_error( [ 'message' => __( 'Generated content must be approved through the draft review API.', 'product-data-generator' ) ] );
+        }
+        $product = Drafts::product( $product_id );
+        if ( ! $product || ! Auto_Save_Handler::is_built_in( $template_id ) ) {
+            wp_send_json_error( [ 'message' => __( 'This content cannot be applied.', 'product-data-generator' ) ] );
         }
 
-        // Only on product edit screen
-        if ( $post->post_type !== 'product' ) {
-            return;
+        $saved = Auto_Save_Handler::write( $template_id, $product, $content );
+        if ( is_wp_error( $saved ) ) {
+            wp_send_json_error( [ 'message' => $saved->get_error_message() ] );
         }
+        Auto_Save_Handler::record_generated( $product_id, $template_id );
 
-        // Check user capability
-        if ( ! current_user_can( 'edit_product', $post->ID ) ) {
-            return;
+        // Send back what is now stored, so the editor matches and Update keeps it.
+        clean_post_cache( $product_id );
+        $response = [ 'template_id' => $template_id ];
+        if ( 'product_seo' === $template_id ) {
+            // Only what was saved, so unsaved text in the other SEO fields survives.
+            $response['seo'] = array_intersect_key( SEO_Fields::read( $product_id ), $saved );
+            $response['meta_keys'] = $saved;
+        } else {
+            $response['content'] = get_post_field( 'product_description' === $template_id ? 'post_content' : 'post_excerpt', $product_id, 'raw' );
         }
-
-        ?>
-        <style>
-            .pdg-generate-button {
-                display: inline-flex;
-                align-items: center;
-                gap: 6px;
-                margin: 8px 0;
-                padding: 6px 12px;
-                background: #2271b1;
-                color: #fff;
-                border: none;
-                border-radius: 3px;
-                cursor: pointer;
-                font-size: 13px;
-                transition: background 0.2s;
-            }
-            .pdg-generate-button:hover {
-                background: #135e96;
-            }
-            .pdg-generate-button:disabled {
-                background: #dcdcde;
-                cursor: not-allowed;
-            }
-            .pdg-generate-button .spinner {
-                float: none;
-                margin: 0;
-                display: none;
-            }
-            .pdg-generate-button.is-loading .spinner {
-                display: block;
-                visibility: visible;
-            }
-            .pdg-generate-button .dashicons {
-                font-size: 16px;
-                width: 16px;
-                height: 16px;
-            }
-            .pdg-button-wrapper {
-                margin: 8px 0;
-            }
-        </style>
-
-        <script type="text/javascript">
-            jQuery(document).ready(function($) {
-                // Add button to product description field
-                var descriptionWrap = $('#postdivrich');
-                if (descriptionWrap.length) {
-                    var descButton = $('<div class="pdg-button-wrapper">' +
-                        '<button type="button" class="pdg-generate-button" data-template="product_description" data-field="content">' +
-                        '<span class="dashicons dashicons-admin-customizer"></span>' +
-                        'Generate Description with AI' +
-                        '<span class="spinner"></span>' +
-                        '</button>' +
-                        '</div>');
-                    descriptionWrap.before(descButton);
-                }
-
-                // Add button to short description field
-                var shortDescWrap = $('#postexcerpt');
-                if (shortDescWrap.length) {
-                    var shortButton = $('<div class="pdg-button-wrapper">' +
-                        '<button type="button" class="pdg-generate-button" data-template="product_short_description" data-field="excerpt">' +
-                        '<span class="dashicons dashicons-admin-customizer"></span>' +
-                        'Generate Short Description with AI' +
-                        '<span class="spinner"></span>' +
-                        '</button>' +
-                        '</div>');
-                    shortDescWrap.find('.inside').prepend(shortButton);
-                }
-
-                // Handle button clicks
-                $(document).on('click', '.pdg-generate-button', async function(e) {
-                    e.preventDefault();
-                    
-                    var $button = $(this);
-                    var template = $button.data('template');
-                    var field = $button.data('field');
-                    var productId = $('#post_ID').val();
-
-                    if (!productId) {
-                        alert('Please save the product first before generating content.');
-                        return;
-                    }
-
-                    // Disable button and show loading
-                    $button.prop('disabled', true).addClass('is-loading');
-
-                    try {
-                        // Use WordPress AI Client
-                        if (typeof wp === 'undefined' || typeof wp.aiClient === 'undefined') {
-                            throw new Error('WordPress AI Client is not available. Please ensure it is properly loaded.');
-                        }
-
-                        // Get product data via REST API
-                        const productData = await $.ajax({
-                            url: productDataGenerator.restUrl + 'product-data-generator/v1/product/' + productId,
-                            method: 'GET',
-                            beforeSend: function(xhr) {
-                                xhr.setRequestHeader('X-WP-Nonce', productDataGenerator.nonce);
-                            }
-                        });
-
-                        // Get the appropriate prompt based on template
-                        const promptData = await $.ajax({
-                            url: productDataGenerator.restUrl + 'product-data-generator/v1/prompt/' + productId,
-                            method: 'POST',
-                            data: { template: template },
-                            beforeSend: function(xhr) {
-                                xhr.setRequestHeader('X-WP-Nonce', productDataGenerator.nonce);
-                            }
-                        });
-
-                        // Generate content using WordPress AI Client
-                        const result = await wp.aiClient
-                            .prompt(promptData.user_prompt)
-                            .usingSystemInstruction(promptData.system_prompt)
-                            .usingMaxTokens(template === 'product_short_description' ? 200 : 1000)
-                            .generateText();
-
-                        // Insert generated content into appropriate field
-                        if (field === 'content') {
-                            // For description (TinyMCE or block editor)
-                            if (typeof tinymce !== 'undefined' && tinymce.get('content')) {
-                                tinymce.get('content').setContent(result);
-                            } else if (typeof wp.data !== 'undefined' && wp.data.select('core/editor')) {
-                                // Block editor
-                                wp.data.dispatch('core/editor').editPost({ content: result });
-                            } else {
-                                $('#content').val(result);
-                            }
-                        } else if (field === 'excerpt') {
-                            // For short description - WooCommerce uses TinyMCE for excerpt
-                            if (typeof tinymce !== 'undefined' && tinymce.get('excerpt')) {
-                                tinymce.get('excerpt').setContent(result);
-                            } else {
-                                // Fallback to textarea if TinyMCE isn't available
-                                $('#excerpt').val(result);
-                            }
-                        }
-
-                        // Show success message
-                        var successMsg = $('<div class="notice notice-success is-dismissible" style="margin: 10px 0;"><p>Content generated successfully!</p></div>');
-                        $button.closest('.pdg-button-wrapper').after(successMsg);
-                        setTimeout(function() {
-                            successMsg.fadeOut(function() { $(this).remove(); });
-                        }, 3000);
-
-                    } catch (error) {
-                        console.error('Generation error:', error);
-                        alert('Error generating content: ' + (error.message || error));
-                    } finally {
-                        // Re-enable button
-                        $button.prop('disabled', false).removeClass('is-loading');
-                    }
-                });
-            });
-        </script>
-        <?php
+        wp_send_json_success( $response );
     }
 
     /**
@@ -531,6 +404,8 @@ class Admin_UI {
                 'draftSaved' => __( 'Drafts saved for review.', 'product-data-generator' ),
                 'noDrafts' => __( 'No drafts generated.', 'product-data-generator' ),
                 'error' => __( 'Error generating content', 'product-data-generator' ),
+                'applied' => __( 'Saved to the product.', 'product-data-generator' ),
+                'applyError' => __( 'Could not save to the product.', 'product-data-generator' ),
                 'confirmApply' => __( 'This will replace existing content. Continue?', 'product-data-generator' ),
             ],
         ] );

@@ -23,6 +23,7 @@ class Queue_Admin {
         add_action( 'add_meta_boxes_pdg_queue', [ __CLASS__, 'add_metaboxes' ] );
         add_action( 'save_post_pdg_queue', [ __CLASS__, 'save_queue_meta' ], 10, 2 );
         add_action( 'admin_enqueue_scripts', [ __CLASS__, 'enqueue_scripts' ] );
+        add_action( 'wp_ajax_pdg_search_products', [ __CLASS__, 'ajax_search_products' ] );
         add_action( 'wp_ajax_pdg_preview_queue', [ __CLASS__, 'ajax_preview_queue' ] );
         add_action( 'wp_ajax_pdg_start_queue', [ __CLASS__, 'ajax_start_queue' ] );
         add_action( 'wp_ajax_pdg_pause_queue', [ __CLASS__, 'ajax_pause_queue' ] );
@@ -39,7 +40,7 @@ class Queue_Admin {
     public static function add_metaboxes() {
         add_meta_box(
             'pdg_queue_query',
-            __( 'Product Query', 'product-data-generator' ),
+            __( 'Products', 'product-data-generator' ),
             [ __CLASS__, 'render_query_metabox' ],
             'pdg_queue',
             'normal',
@@ -111,108 +112,116 @@ class Queue_Admin {
     }
 
     /**
-     * Render query builder metabox
+     * Render product picking fields
      */
     public static function render_query_metabox( $post ) {
-        $query_args = get_post_meta( $post->ID, '_pdg_query_args', true );
-        
-        // Default query
-        if ( empty( $query_args ) ) {
-            $query_args = "[\n  'post_type' => 'product',\n  'posts_per_page' => -1,\n  'post_status' => 'publish',\n]";
-        }
+        $picks = Product_Picks::get( $post->ID );
+        $old_text = Product_Picks::old_text( $post->ID );
+        $needs_repick = Product_Picks::needs_repick( $post->ID );
+        $categories = get_terms( [ 'taxonomy' => 'product_cat', 'hide_empty' => false ] );
+        $categories = is_wp_error( $categories ) ? [] : $categories;
+        $known = wp_list_pluck( $categories, 'term_id' );
 
         wp_nonce_field( 'pdg_queue_meta', 'pdg_queue_nonce' );
         ?>
-        <div class="pdg-query-builder">
-            <p class="description">
-                <?php esc_html_e( 'Enter WP_Query arguments as a PHP array. This will determine which products are processed.', 'product-data-generator' ); ?>
-            </p>
-            
-            <div class="pdg-query-editor-wrapper">
-                <textarea 
-                    id="pdg-query-args" 
-                    name="pdg_query_args" 
-                    class="pdg-query-editor"
-                    rows="12"
-                    spellcheck="false"><?php echo esc_textarea( $query_args ); ?></textarea>
-            </div>
+        <div class="pdg-picks">
+            <?php if ( $needs_repick ) : ?>
+                <div class="notice notice-warning inline">
+                    <p><strong><?php esc_html_e( 'Choose products again.', 'product-data-generator' ); ?></strong>
+                    <?php esc_html_e( 'This queue was saved before the product fields. It will not preview, start or run on a schedule until you pick its products and update it.', 'product-data-generator' ); ?></p>
+                </div>
+            <?php endif; ?>
 
-            <div class="pdg-query-examples">
-                <p><strong><?php esc_html_e( 'Examples:', 'product-data-generator' ); ?></strong></p>
-                <ul>
-                    <li>
-                        <code>['post__in' => [123, 456, 789]]</code> - 
-                        <?php esc_html_e( 'Specific product IDs', 'product-data-generator' ); ?>
-                    </li>
-                    <li>
-                        <code>['tax_query' => [['taxonomy' => 'product_cat', 'terms' => 'books']]]</code> - 
-                        <?php esc_html_e( 'Products in category', 'product-data-generator' ); ?>
-                    </li>
-                    <li>
-                        <code>['meta_query' => [['key' => '_stock_status', 'value' => 'instock']]]</code> - 
-                        <?php esc_html_e( 'Products in stock', 'product-data-generator' ); ?>
-                    </li>
-                    <li>
-                        <code>['post_status' => 'draft', 'meta_query' => [['key' => '_wclsi_sync', 'value' => '1']]]</code> -
-                        <?php esc_html_e( 'Draft Lightspeed products waiting for generation', 'product-data-generator' ); ?>
-                    </li>
-                </ul>
-            </div>
+            <?php $invalid = Product_Picks::invalid_message( $post->ID ); ?>
+            <?php if ( '' !== $invalid ) : ?>
+                <div class="notice notice-error inline"><p><?php echo esc_html( $invalid ); ?></p></div>
+            <?php endif; ?>
+
+            <?php if ( '' !== $old_text ) : ?>
+                <details class="pdg-old-picks" <?php echo $needs_repick ? 'open' : ''; ?>>
+                    <summary><?php esc_html_e( 'Previous product selection text (kept for reference, no longer used)', 'product-data-generator' ); ?></summary>
+                    <textarea class="large-text code" rows="6" readonly aria-label="<?php esc_attr_e( 'Previous product selection text', 'product-data-generator' ); ?>"><?php echo esc_textarea( $old_text ); ?></textarea>
+                </details>
+            <?php endif; ?>
+
+            <p><?php esc_html_e( 'Products must match every field you fill in. If you fill in none, no products are picked. Save the queue before previewing.', 'product-data-generator' ); ?></p>
+            <input type="hidden" name="pdg_picks[present]" value="1">
+
+            <style>
+                /* Long category and product names must not widen a phone screen. */
+                @media screen and (max-width: 782px) {
+                    .pdg-picks .form-table { table-layout: fixed; width: 100%; }
+                    .pdg-picks .select2-container { max-width: 100%; }
+                    .pdg-picks .select2-selection__choice { max-width: 100%; white-space: normal; }
+                }
+            </style>
+
+            <table class="form-table" role="presentation">
+                <tr>
+                    <th scope="row"><?php esc_html_e( 'Status', 'product-data-generator' ); ?></th>
+                    <td>
+                        <fieldset>
+                            <legend class="screen-reader-text"><?php esc_html_e( 'Product status', 'product-data-generator' ); ?></legend>
+                            <?php foreach ( Product_Picks::statuses() as $status => $label ) : ?>
+                                <label><input type="checkbox" name="pdg_picks[statuses][]" value="<?php echo esc_attr( $status ); ?>" <?php checked( in_array( $status, $picks['statuses'], true ) ); ?>> <?php echo esc_html( $label ); ?></label>&ensp;
+                            <?php endforeach; ?>
+                        </fieldset>
+                        <p class="description"><?php esc_html_e( 'With none ticked, only published products are picked.', 'product-data-generator' ); ?></p>
+                    </td>
+                </tr>
+                <tr>
+                    <th scope="row"><label for="pdg-pick-categories"><?php esc_html_e( 'Categories', 'product-data-generator' ); ?></label></th>
+                    <td>
+                        <select id="pdg-pick-categories" name="pdg_picks[categories][]" class="wc-enhanced-select" multiple style="width: 100%;" data-placeholder="<?php esc_attr_e( 'Any category', 'product-data-generator' ); ?>">
+                            <?php foreach ( $categories as $category ) : ?>
+                                <option value="<?php echo esc_attr( $category->term_id ); ?>" <?php selected( in_array( $category->term_id, $picks['categories'], true ) ); ?>><?php echo esc_html( $category->name ); ?></option>
+                            <?php endforeach; ?>
+                            <?php foreach ( array_diff( $picks['categories'], $known ) as $missing ) : ?>
+                                <option value="<?php echo esc_attr( $missing ); ?>" selected><?php /* translators: %d: term ID */ printf( esc_html__( 'Deleted category #%d', 'product-data-generator' ), (int) $missing ); ?></option>
+                            <?php endforeach; ?>
+                        </select>
+                        <p class="description"><?php esc_html_e( 'A product in any of these, or their subcategories.', 'product-data-generator' ); ?></p>
+                    </td>
+                </tr>
+                <tr>
+                    <th scope="row"><label for="pdg-pick-ids"><?php esc_html_e( 'Specific products', 'product-data-generator' ); ?></label></th>
+                    <td>
+                        <select id="pdg-pick-ids" name="pdg_picks[ids][]" class="wc-product-search" multiple style="width: 100%;" data-action="pdg_search_products" data-sortable="true" data-placeholder="<?php esc_attr_e( 'Search by name, SKU or ID', 'product-data-generator' ); ?>">
+                            <?php foreach ( $picks['ids'] as $id ) : ?>
+                                <?php $product = wc_get_product( $id ); ?>
+                                <option value="<?php echo esc_attr( $id ); ?>" selected><?php echo esc_html( $product ? wp_strip_all_tags( $product->get_formatted_name() ) : '#' . $id ); ?></option>
+                            <?php endforeach; ?>
+                        </select>
+                    </td>
+                </tr>
+                <tr>
+                    <th scope="row"><label for="pdg-pick-stock"><?php esc_html_e( 'Stock', 'product-data-generator' ); ?></label></th>
+                    <td>
+                        <select id="pdg-pick-stock" name="pdg_picks[stock]">
+                            <option value=""><?php esc_html_e( 'Any stock status', 'product-data-generator' ); ?></option>
+                            <?php foreach ( Product_Picks::stock_statuses() as $stock => $label ) : ?>
+                                <option value="<?php echo esc_attr( $stock ); ?>" <?php selected( $picks['stock'], $stock ); ?>><?php echo esc_html( $label ); ?></option>
+                            <?php endforeach; ?>
+                        </select>
+                    </td>
+                </tr>
+                <tr>
+                    <th scope="row"><?php esc_html_e( 'Custom field equals', 'product-data-generator' ); ?></th>
+                    <td>
+                        <input type="text" name="pdg_picks[meta_key]" value="<?php echo esc_attr( $picks['meta_key'] ); ?>" placeholder="<?php esc_attr_e( 'Field name', 'product-data-generator' ); ?>" aria-label="<?php esc_attr_e( 'Custom field name', 'product-data-generator' ); ?>">
+                        =
+                        <input type="text" name="pdg_picks[meta_value]" value="<?php echo esc_attr( $picks['meta_value'] ); ?>" placeholder="<?php esc_attr_e( 'Value', 'product-data-generator' ); ?>" aria-label="<?php esc_attr_e( 'Custom field value', 'product-data-generator' ); ?>">
+                    </td>
+                </tr>
+                <tr>
+                    <th scope="row"><label for="pdg-pick-limit"><?php esc_html_e( 'Limit', 'product-data-generator' ); ?></label></th>
+                    <td>
+                        <input type="number" id="pdg-pick-limit" name="pdg_picks[limit]" value="<?php echo esc_attr( $picks['limit'] ? $picks['limit'] : '' ); ?>" min="1" step="1" class="small-text">
+                        <p class="description"><?php esc_html_e( 'At most this many products with work due per run. Blank means all.', 'product-data-generator' ); ?></p>
+                    </td>
+                </tr>
+            </table>
         </div>
-
-        <style>
-            .pdg-query-builder {
-                margin: -6px -12px -12px;
-                padding: 12px;
-            }
-            .pdg-query-builder .description {
-                margin: 0 0 12px;
-            }
-            .pdg-query-editor-wrapper {
-                position: relative;
-                margin-bottom: 16px;
-            }
-            .pdg-query-editor {
-                width: 100%;
-                font-family: Consolas, Monaco, 'Courier New', monospace;
-                font-size: 13px;
-                line-height: 1.5;
-                padding: 12px;
-                border: 1px solid #8c8f94;
-                border-radius: 4px;
-                background: #f6f7f7;
-                resize: vertical;
-            }
-            .pdg-query-editor:focus {
-                border-color: #2271b1;
-                background: #fff;
-                outline: none;
-                box-shadow: 0 0 0 1px #2271b1;
-            }
-            .pdg-query-examples {
-                padding: 12px;
-                background: #f0f6fc;
-                border-left: 4px solid #2271b1;
-                border-radius: 4px;
-            }
-            .pdg-query-examples p {
-                margin: 0 0 8px;
-            }
-            .pdg-query-examples ul {
-                margin: 0;
-                padding-left: 20px;
-            }
-            .pdg-query-examples li {
-                margin: 6px 0;
-                font-size: 12px;
-            }
-            .pdg-query-examples code {
-                background: #fff;
-                padding: 2px 6px;
-                border-radius: 3px;
-                font-size: 11px;
-            }
-        </style>
         <?php
     }
 
@@ -1001,9 +1010,9 @@ class Queue_Admin {
             return;
         }
 
-        // Save query args
-        if ( isset( $_POST['pdg_query_args'] ) ) {
-            update_post_meta( $post_id, '_pdg_query_args', wp_unslash( $_POST['pdg_query_args'] ) );
+        // Save product picks
+        if ( isset( $_POST['pdg_picks'] ) ) {
+            Product_Picks::save( $post_id, wp_unslash( $_POST['pdg_picks'] ) );
         }
 
         // Save template config
@@ -1050,6 +1059,20 @@ class Queue_Admin {
             ],
         ];
         update_post_meta( $post_id, '_pdg_post_actions', $post_actions );
+    }
+
+    /**
+     * WooCommerce's product search, also finding the statuses a queue can pick.
+     */
+    public static function ajax_search_products() {
+        if ( ! current_user_can( 'manage_woocommerce' ) ) {
+            wp_die( -1, 403 );
+        }
+        add_filter( 'woocommerce_search_products_post_statuses', static function() {
+            return array_keys( Product_Picks::statuses() );
+        } );
+        // Checks WooCommerce's search nonce and hides products the user cannot read.
+        \WC_AJAX::json_search_products();
     }
 
     /**
@@ -1169,6 +1192,10 @@ class Queue_Admin {
         if ( ! $screen || $screen->post_type !== 'pdg_queue' ) {
             return;
         }
+
+        // WooCommerce's product search and enhanced select fields.
+        wp_enqueue_script( 'wc-enhanced-select' );
+        wp_enqueue_style( 'woocommerce_admin_styles' );
 
         wp_enqueue_script(
             'pdg-queue-admin',

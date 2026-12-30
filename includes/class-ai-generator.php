@@ -178,6 +178,9 @@ class AI_Generator {
 
             // Format content based on output format
             $formatted_content = $this->format_content( $content );
+            if ( in_array( $this->config->get_template_id(), [ 'product_description', 'product_short_description' ], true ) ) {
+                $formatted_content = Draft_Fields::sanitize( 'description', $formatted_content );
+            }
 
             $result = [
                 'content' => $formatted_content,
@@ -328,23 +331,30 @@ class AI_Generator {
          */
         do_action( 'product_data_generator_before_save', $content, $this->product, $this );
 
+        // Clean product text like every other built-in write. Custom data, such as JSON, is left alone.
+        $product_text = in_array( $this->config->get_template_id(), [ 'product_description', 'product_short_description' ], true );
+        $clean = Draft_Fields::sanitize( 'description', (string) $content );
+        if ( '' === $clean && ( $product_text || array_intersect( [ 'post_content', 'post_excerpt' ], $field_mapping ) ) ) {
+            return false;
+        }
+
         $saved = false;
 
         foreach ( $field_mapping as $key => $field ) {
             switch ( $field ) {
                 case 'post_content':
-                    $this->product->set_description( $content );
+                    $this->product->set_description( $clean );
                     $saved = true;
                     break;
 
                 case 'post_excerpt':
-                    $this->product->set_short_description( $content );
+                    $this->product->set_short_description( $clean );
                     $saved = true;
                     break;
 
                 default:
                     // Save as meta
-                    $this->product->update_meta_data( $key, $content );
+                    $this->product->update_meta_data( $key, $product_text ? $clean : $content );
                     $saved = true;
                     break;
             }
