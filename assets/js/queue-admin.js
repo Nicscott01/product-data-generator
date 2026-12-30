@@ -6,8 +6,11 @@
     'use strict';
 
     const QueueAdmin = {
+        dirty: false,
+
         init: function() {
             this.bindEvents();
+            this.trackChanges();
             this.checkQueueLock();
         },
 
@@ -15,6 +18,37 @@
             $('#pdg-preview-btn').on('click', this.handlePreview.bind(this));
             $('#pdg-start-btn').on('click', this.handleStart.bind(this));
             $('#pdg-pause-btn').on('click', this.handlePause.bind(this));
+            $('#pdg-confirm-start').on('click', this.startConfirmed.bind(this));
+            $('#pdg-confirm-cancel').on('click', function() {
+                $('#pdg-confirm').hide();
+                $('#pdg-start-btn').prop('disabled', false).trigger('focus');
+            });
+            $('.pdg-undo-btn').on('click', this.handleUndo.bind(this));
+        },
+
+        // Start works from the saved queue, so compare the form with how it loaded.
+        trackChanges: function() {
+            const fields = '#title, [name^="pdg_"]';
+            const read = function() {
+                return $('#post').find(fields).not('[name="pdg_queue_nonce"]').serialize();
+            };
+            // Select boxes and pickers finish setting themselves up after ready.
+            $(window).on('load', function() {
+                const saved = read();
+                $('#post').on('change input', fields, function() {
+                    QueueAdmin.dirty = read() !== saved;
+                    if (QueueAdmin.dirty) {
+                        $('#pdg-confirm').hide();
+                        $('#pdg-start-btn').prop('disabled', false);
+                    } else {
+                        $('#pdg-start-message').hide();
+                    }
+                });
+            });
+        },
+
+        showMessage: function(message) {
+            $('#pdg-start-message').show().find('p').text(message);
         },
 
         checkQueueLock: function() {
@@ -106,18 +140,57 @@
             $('#pdg-preview-content').show();
         },
 
+        // Show what the run will do, counted now, before anything starts.
         handleStart: function(e) {
             e.preventDefault();
 
-            if (!confirm(pdgQueue.i18n.confirmStart)) {
+            const $btn = $(e.currentTarget);
+            $('#pdg-start-message').hide();
+
+            if (this.dirty || $btn.data('unsaved')) {
+                this.showMessage(pdgQueue.i18n.unsaved);
                 return;
             }
 
-            const $btn = $(e.currentTarget);
-            const queueId = $btn.data('queue-id');
+            $btn.prop('disabled', true);
+            $.ajax({
+                url: pdgQueue.ajaxUrl,
+                type: 'POST',
+                data: {
+                    action: 'pdg_preview_queue',
+                    nonce: pdgQueue.nonce,
+                    queue_id: $btn.data('queue-id')
+                },
+                success: function(response) {
+                    if (!response.success) {
+                        QueueAdmin.showMessage(response.data.message || pdgQueue.i18n.error);
+                        $btn.prop('disabled', false);
+                        return;
+                    }
+                    const $list = $('#pdg-confirm ul').empty();
+                    response.data.confirm.lines.forEach(function(line) {
+                        $('<li>').text(line).appendTo($list);
+                    });
+                    $('#pdg-confirm-start').toggle(response.data.confirm.products > 0);
+                    $('#pdg-confirm').show().trigger('focus');
+                },
+                error: function() {
+                    QueueAdmin.showMessage(pdgQueue.i18n.startError);
+                    $btn.prop('disabled', false);
+                }
+            });
+        },
 
-            // Disable button and show loading
-            $btn.prop('disabled', true).text('Starting...');
+        startConfirmed: function(e) {
+            e.preventDefault();
+
+            const $confirm = $(e.currentTarget).prop('disabled', true);
+            const fail = function(message) {
+                $('#pdg-confirm').hide();
+                $confirm.prop('disabled', false);
+                $('#pdg-start-btn').prop('disabled', false);
+                QueueAdmin.showMessage(message);
+            };
 
             $.ajax({
                 url: pdgQueue.ajaxUrl,
@@ -125,31 +198,62 @@
                 data: {
                     action: 'pdg_start_queue',
                     nonce: pdgQueue.nonce,
-                    queue_id: queueId
+                    queue_id: $('#pdg-start-btn').data('queue-id')
                 },
                 success: function(response) {
                     if (response.success) {
-                        // Show success message
-                        const $notice = $('<div class="notice notice-success is-dismissible"><p>' + 
-                            response.data.message + 
-                            '</p></div>');
-                        
-                        $('.pdg-queue-preview').prepend($notice);
-
-                        // Reload page after short delay to show updated status
+                        $('#pdg-confirm').hide();
+                        QueueAdmin.showMessage(response.data.message);
                         setTimeout(function() {
                             window.location.reload();
                         }, 1500);
                     } else {
-                        alert(pdgQueue.i18n.startError + ': ' + (response.data.message || pdgQueue.i18n.error));
-                        $btn.prop('disabled', false).text('Start Queue');
+                        fail(pdgQueue.i18n.startError + ': ' + (response.data.message || pdgQueue.i18n.error));
                     }
                 },
                 error: function() {
-                    alert(pdgQueue.i18n.startError);
-                    $btn.prop('disabled', false).text('Start Queue');
+                    fail(pdgQueue.i18n.startError);
                 }
             });
+        },
+
+        handleUndo: function(e) {
+            e.preventDefault();
+
+            if (!confirm(pdgQueue.i18n.confirmUndo)) {
+                return;
+            }
+
+            const $btn = $(e.currentTarget).text(pdgQueue.i18n.undoing);
+            $('.pdg-undo-btn').prop('disabled', true);
+
+            const next = function() {
+                $.ajax({
+                    url: pdgQueue.ajaxUrl,
+                    type: 'POST',
+                    data: {
+                        action: 'pdg_undo_run',
+                        nonce: pdgQueue.nonce,
+                        queue_id: $btn.data('queue-id'),
+                        run: $btn.data('run')
+                    },
+                    success: function(response) {
+                        if (response.success && response.data.remaining > 0) {
+                            next();
+                            return;
+                        }
+                        if (!response.success) {
+                            alert(pdgQueue.i18n.undoError + ': ' + (response.data.message || pdgQueue.i18n.error));
+                        }
+                        window.location.reload();
+                    },
+                    error: function() {
+                        alert(pdgQueue.i18n.undoError);
+                        window.location.reload();
+                    }
+                });
+            };
+            next();
         },
 
         handlePause: function(e) {

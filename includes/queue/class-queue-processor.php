@@ -14,8 +14,10 @@ use ProductDataGenerator\Auto_Save_Handler;
 use ProductDataGenerator\Draft_Fields;
 use ProductDataGenerator\Draft_Store;
 use ProductDataGenerator\Drafts;
+use ProductDataGenerator\Product_Fields;
 use ProductDataGenerator\Settings;
 use ProductDataGenerator\Template_Registry;
+use ProductDataGenerator\Text_History;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -95,8 +97,13 @@ class Queue_Processor {
         $preview_limit = 10;
         $found_products = false;
         $held = 0;
+        $draft_mode = Settings::is_draft_mode();
+        $rules = self::rules( $queue_id );
+        $kept = [];
+        $confirm = [ 'products' => 0, 'fill_fields' => 0, 'kept_fields' => 0, 'kept_products' => 0, 'replace_fields' => 0, 'custom_steps' => 0, 'drafts' => 0 ];
 
-        foreach ( self::select_products( $query_args, $enabled_templates, Settings::is_draft_mode(), $found_products, $held ) as $product_id => $product_generations ) {
+        foreach ( self::select_products( $query_args, $enabled_templates, $draft_mode, $rules, $found_products, $held, $kept ) as $product_id => $product_generations ) {
+            self::count_fields( $confirm, $product_id, $product_generations, $draft_mode, $rules );
             $total_generations += count( $product_generations );
 
             // Add to preview
@@ -117,6 +124,12 @@ class Queue_Processor {
             return new \WP_Error( 'no_products', __( 'No products match these picks.', 'product-data-generator' ) );
         }
 
+        foreach ( $kept as $fields ) {
+            $confirm['kept_fields'] += count( $fields );
+            ++$confirm['kept_products'];
+        }
+        $confirm['held'] = $held;
+
         // Cache preview for later use
         $preview_data = [
             'product_count'      => $product_count,
@@ -124,6 +137,7 @@ class Queue_Processor {
             'total_generations'  => $total_generations,
             'preview_products'   => $preview_products,
             'generated_at'       => current_time( 'timestamp' ),
+            'confirm'            => $confirm + [ 'lines' => self::confirmation( $queue_id, $confirm, $draft_mode, $rules ) ],
         ];
 
         update_post_meta( $queue_id, '_pdg_preview_cache', $preview_data );
@@ -187,8 +201,10 @@ class Queue_Processor {
         $draft_mode = Settings::is_draft_mode();
         $held = 0;
         $found_products = false;
+        $rules = self::rules( $queue_id );
+        $kept = [];
 
-        foreach ( self::select_products( $query_args, $enabled_templates, $draft_mode, $found_products, $held ) as $product_id => $work ) {
+        foreach ( self::select_products( $query_args, $enabled_templates, $draft_mode, $rules, $found_products, $held, $kept ) as $product_id => $work ) {
             foreach ( $work as $template_id ) {
                 $work_items[] = [
                     'product_id'  => $product_id,
@@ -204,6 +220,9 @@ class Queue_Processor {
         if ( empty( $work_items ) ) {
             if ( $held ) {
                 return new \WP_Error( 'no_work', __( 'No work to do now. Some items are set aside under "Needs attention" or waiting to be retried.', 'product-data-generator' ) );
+            }
+            if ( $kept ) {
+                return new \WP_Error( 'no_work', __( 'No work to do. Every field these picks would fill already has text.', 'product-data-generator' ) );
             }
             return new \WP_Error( 'no_work', __( 'No work to do. All selected templates may already be generated.', 'product-data-generator' ) );
         }
@@ -225,6 +244,13 @@ class Queue_Processor {
         update_post_meta( $queue_id, '_pdg_run_token', $run_token );
         update_post_meta( $queue_id, '_pdg_draft_run', $draft_mode );
         update_post_meta( $queue_id, '_pdg_results', [] );
+        update_post_meta( $queue_id, '_pdg_kept', $kept );
+        update_post_meta( $queue_id, '_pdg_run_replace', ! $rules['only_empty'] );
+        if ( ! $draft_mode ) {
+            $runs = self::runs( $queue_id );
+            $runs[ $run_token ] = current_time( 'timestamp' );
+            update_post_meta( $queue_id, '_pdg_runs', $runs );
+        }
 
         if ( function_exists( 'as_unschedule_all_actions' ) ) {
             as_unschedule_all_actions(
@@ -249,12 +275,20 @@ class Queue_Processor {
     }
 
     /** Share selection between Preview and Start, counting only eligible products toward a cap. */
-    private static function select_products( array $args, array $templates, $draft_mode, &$found_products, &$held ) {
+    private static function select_products( array $args, array $templates, $draft_mode, array $rules, &$found_products, &$held, array &$kept ) {
         $cap = max( 0, (int) $args['posts_per_page'] );
         $selected = 0;
         foreach ( self::candidate_products( $args, $cap ) as $product_id ) {
             $found_products = true;
             $work = self::work_for_product( $product_id, $templates, $draft_mode, $held );
+            if ( ! $draft_mode && ! self::has_something_to_do( $product_id, $work, $rules ) ) {
+                // Nothing to fill: no work and no place in the limit, but the results still name it.
+                $fields = $rules['only_empty'] ? self::kept_fields( $product_id, $work ) : [];
+                if ( $fields ) {
+                    $kept[ $product_id ] = $fields;
+                }
+                $work = [];
+            }
             if ( $cap > 0 && ! $work ) {
                 continue;
             }
@@ -301,6 +335,139 @@ class Queue_Processor {
             }
         }
         return $work;
+    }
+
+    /** Text is replaced only when the queue says so. */
+    private static function rules( $queue_id ) {
+        $tasks = get_post_meta( $queue_id, '_pdg_task_options', true );
+        return [
+            'only_empty' => ! get_post_meta( $queue_id, '_pdg_replace_text', true ),
+            'generate'   => ! is_array( $tasks ) || ! empty( $tasks['generate_content'] ),
+        ];
+    }
+
+    /** Whether a template could write anything: custom steps always might. */
+    private static function can_fill( $product_id, $template_id ) {
+        $fields = Product_Fields::for_template( $template_id );
+        foreach ( $fields as $key ) {
+            if ( ! Product_Fields::has_text( $product_id, $key ) ) {
+                return true;
+            }
+        }
+        return ! $fields;
+    }
+
+    private static function has_something_to_do( $product_id, array $work, array $rules ) {
+        if ( ! $rules['only_empty'] || ! $rules['generate'] ) {
+            return (bool) $work;
+        }
+        foreach ( $work as $template_id ) {
+            if ( self::can_fill( $product_id, $template_id ) ) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Labels of the fields these templates would leave because they have text. */
+    private static function kept_fields( $product_id, array $templates ) {
+        $kept = [];
+        foreach ( $templates as $template_id ) {
+            foreach ( Product_Fields::for_template( $template_id ) as $key ) {
+                if ( Product_Fields::has_text( $product_id, $key ) ) {
+                    $kept[] = Product_Fields::label( $key );
+                }
+            }
+        }
+        return $kept;
+    }
+
+    private static function count_fields( array &$count, $product_id, array $work, $draft_mode, array $rules ) {
+        $count['products'] += $work ? 1 : 0;
+        if ( $draft_mode ) {
+            $count['drafts'] += count( $work );
+            return;
+        }
+        if ( ! $rules['generate'] ) {
+            return;
+        }
+        $kept = 0;
+        foreach ( $work as $template_id ) {
+            $fields = Product_Fields::for_template( $template_id );
+            if ( ! $fields ) {
+                ++$count['custom_steps'];
+                continue;
+            }
+            foreach ( $fields as $key ) {
+                if ( ! Product_Fields::has_text( $product_id, $key ) ) {
+                    ++$count['fill_fields'];
+                } elseif ( $rules['only_empty'] ) {
+                    ++$kept;
+                } else {
+                    ++$count['replace_fields'];
+                }
+            }
+        }
+        $count['kept_fields'] += $kept;
+        $count['kept_products'] += $kept ? 1 : 0;
+    }
+
+    /** The sentences shown before Start. */
+    private static function confirmation( $queue_id, array $count, $draft_mode, array $rules ) {
+        $products = function( $number ) {
+            /* translators: %d: number of products */
+            return sprintf( _n( '%d product', '%d products', $number, 'product-data-generator' ), $number );
+        };
+        $fields = function( $number ) {
+            /* translators: %d: number of fields */
+            return sprintf( _n( '%d field', '%d fields', $number, 'product-data-generator' ), $number );
+        };
+        $lines = [];
+        if ( $draft_mode ) {
+            /* translators: 1: number of drafts, 2: number of products */
+            $lines[] = sprintf( __( 'Prepares drafts for review: %1$d, for %2$s. No product changes until someone approves a draft.', 'product-data-generator' ), $count['drafts'], $products( $count['products'] ) );
+            return $lines;
+        }
+        $tasks = (array) get_post_meta( $queue_id, '_pdg_task_options', true );
+        if ( ! $count['products'] ) {
+            $lines[] = __( 'Nothing to do now.', 'product-data-generator' );
+        }
+        if ( $count['held'] ) {
+            /* translators: %d: number of items */
+            $lines[] = sprintf( _n( '%d item is left out: set aside, or waiting to be retried.', '%d items are left out: set aside, or waiting to be retried.', $count['held'], 'product-data-generator' ), $count['held'] );
+        }
+        /* translators: %s: number of products */
+        $lines[] = sprintf( __( 'This run works on %s.', 'product-data-generator' ), $products( $count['products'] ) );
+        if ( $rules['generate'] ) {
+            /* translators: %s: number of fields */
+            $lines[] = sprintf( __( 'Empty fields to fill: %s.', 'product-data-generator' ), $fields( $count['fill_fields'] ) );
+            if ( $rules['only_empty'] ) {
+                /* translators: 1: number of fields, 2: number of products */
+                $lines[] = sprintf( __( 'Fields that already have text and are left as they are: %1$s, on %2$s.', 'product-data-generator' ), $fields( $count['kept_fields'] ), $products( $count['kept_products'] ) );
+            } else {
+                /* translators: %s: number of fields */
+                $lines[] = sprintf( __( 'Warning: this run will replace existing text in %s.', 'product-data-generator' ), $fields( $count['replace_fields'] ) );
+            }
+        }
+        if ( $count['custom_steps'] ) {
+            /* translators: %d: number of custom steps */
+            $lines[] = sprintf( _n( '%d custom step runs under its own rules.', '%d custom steps run under their own rules.', $count['custom_steps'], 'product-data-generator' ), $count['custom_steps'] );
+        }
+        if ( ! empty( $tasks['replace_image'] ) ) {
+            $lines[] = __( 'Warning: the image step is on. Replaced images are deleted.', 'product-data-generator' );
+        }
+        $actions = get_post_meta( $queue_id, '_pdg_post_actions', true );
+        if ( ! empty( $actions['change_post_status']['enabled'] ) ) {
+            $lines[] = __( 'Products that succeed have their status changed.', 'product-data-generator' );
+        }
+        $lines[] = __( 'Undo restores descriptions, short descriptions and SEO fields that nobody has edited since. It does not undo custom steps, images or status changes.', 'product-data-generator' );
+        return $lines;
+    }
+
+    /** Past direct runs of a queue: run token => start time. */
+    public static function runs( $queue_id ) {
+        $runs = get_post_meta( $queue_id, '_pdg_runs', true );
+        return is_array( $runs ) ? $runs : [];
     }
 
     private static function unfinished_work( $product_id, array $templates, $draft_mode ) {
@@ -567,6 +734,7 @@ class Queue_Processor {
             self::log_result( $queue_id, $product_id, $template_id, false, __( 'Template not found', 'product-data-generator' ) );
             return;
         }
+        $template = clone $template;
 
         // Get the product
         $product = wc_get_product( $product_id );
@@ -586,9 +754,20 @@ class Queue_Processor {
             }
         }
 
+        // A run started before this rule has no setting, so it also keeps existing text.
+        $only_empty = ! get_post_meta( $queue_id, '_pdg_run_replace', true );
+        if ( $only_empty && ! self::can_fill( $product_id, $template_id ) ) {
+            self::log_kept( $queue_id, $product_id, $template_id, self::kept_fields( $product_id, [ $template_id ] ) );
+            return;
+        }
+
         try {
             // Set product on template
             $template->set_product( $product );
+            if ( 'product_seo' === $template_id ) {
+                // Ask for the JSON that is saved, not page copy.
+                $template->set_context( [ 'pdg_draft_seo_fields' => Draft_Fields::for_template( $template_id ) ] );
+            }
 
             // Get messages
             $messages = $template->get_messages();
@@ -614,16 +793,28 @@ class Queue_Processor {
                 return;
             }
 
+            // Built-in fields are saved by the handler on this hook; custom savers throw to report failure.
+            $outcome = Auto_Save_Handler::run_save( $result, $template_id, $product_id, $only_empty, Text_History::run_key( $queue_id, $run_token ) );
+
+            if ( is_wp_error( $outcome ) ) {
+                if ( 'pdg_text_kept' === $outcome->get_error_code() ) {
+                    self::log_kept( $queue_id, $product_id, $template_id, self::kept_fields( $product_id, [ $template_id ] ) );
+                } else {
+                    self::log_result( $queue_id, $product_id, $template_id, false, $outcome->get_error_message() );
+                }
+                return;
+            }
+
             Auto_Save_Handler::record_generated( $product_id, $template_id );
+            self::log_result( $queue_id, $product_id, $template_id, true, __( 'Generated successfully', 'product-data-generator' ), false, false, $outcome['kept'] ?? [] );
 
-            // Fire action hook for custom handling
-            do_action( 'product_data_generator_content_generated', $result, $template_id, $product_id );
-
-            self::log_result( $queue_id, $product_id, $template_id, true, __( 'Generated successfully', 'product-data-generator' ) );
-
-        } catch ( \Exception $e ) {
+        } catch ( \Throwable $e ) {
             self::log_result( $queue_id, $product_id, $template_id, false, $e->getMessage() );
         }
+    }
+
+    private static function log_kept( $queue_id, $product_id, $template_id, array $kept ) {
+        self::log_result( $queue_id, $product_id, $template_id, true, __( 'Skipped (kept existing text)', 'product-data-generator' ), true, false, $kept );
     }
 
     private static function process_draft( $queue_id, $product_id, $work_id, $template_config, array $task_options ) {
@@ -761,7 +952,7 @@ class Queue_Processor {
      * @param string $message Result message
      * @param bool $skipped Whether this was skipped
      */
-    private static function log_result( $queue_id, $product_id, $template_id, $success, $message, $skipped = false, $do_not_retry = false ) {
+    private static function log_result( $queue_id, $product_id, $template_id, $success, $message, $skipped = false, $do_not_retry = false, array $kept = [] ) {
         $results = get_post_meta( $queue_id, '_pdg_results', true );
         
         if ( ! is_array( $results ) ) {
@@ -786,6 +977,9 @@ class Queue_Processor {
             'message'     => $message,
             'timestamp'   => current_time( 'timestamp' ),
         ];
+        if ( $kept ) {
+            $results[ $result_key ]['kept'] = $kept;
+        }
 
         update_post_meta( $queue_id, '_pdg_results', $results );
 
@@ -1352,13 +1546,8 @@ class Queue_Processor {
             return true;
         }
 
-        $result = wp_update_post(
-            [
-                'ID'          => $product_id,
-                'post_status' => $target_status,
-            ],
-            true
-        );
+        // Publishing from cron must not filter the product's own text.
+        $result = Product_Fields::update_post( $product_id, [ 'post_status' => $target_status ] );
 
         if ( is_wp_error( $result ) ) {
             return $result;

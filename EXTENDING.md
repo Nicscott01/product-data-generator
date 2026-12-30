@@ -493,6 +493,16 @@ and write these fields:
 - `product_short_description` → Short description field
 - `product_seo` → Rank Math or Yoast SEO fields when the response contains SEO JSON
 
+A queue writes only empty fields unless it is set to replace existing text. A
+save it triggers, including `Auto_Save_Handler` running for another built-in
+template from your own saver, follows the same rule.
+
+**Custom savers report failure by throwing.** An exception from a
+`product_data_generator_content_generated` callback marks the item failed, and
+the step is not recorded as generated. A saver that rejects an answer and returns
+quietly is counted as a success. Queue Undo does not cover what custom savers
+write.
+
 With draft review enabled, the metabox saves reviewable fields as drafts and
 displays their generation status. Approve them through the Matcher API.
 
