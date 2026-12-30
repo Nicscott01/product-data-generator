@@ -19,7 +19,7 @@ The Bulk Generation Queue system allows you to generate AI content for multiple 
 
 ### Creating a Queue
 
-1. Go to **Products → Bulk Generation**
+1. Go to **Products → All Queues**
 2. Click **Add New Queue**
 3. Give your queue a descriptive title
 
@@ -366,6 +366,6 @@ AI API calls are made sequentially with delays:
 - Template dependencies (generate A before B)
 - Conditional generation based on product attributes
 
-Version 0.1.0 requires WordPress 7.0+ and a separate provider configured through
+Version 0.2.0 requires WordPress 7.0+ and a separate provider configured through
 Settings > Connectors. Queue generation uses `AI_Client_Adapter` and core's
-`wp_ai_client_prompt()`. See [the compatibility review](WORDPRESS-7.1-IMPLEMENTATION-REVIEW.md).
+`wp_ai_client_prompt()`.

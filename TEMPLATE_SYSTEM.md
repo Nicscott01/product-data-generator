@@ -470,7 +470,7 @@ if ( ! function_exists( 'wp_ai_client_prompt' ) ) {
 ```
 
 
-## Core AI integration (0.1.0)
+## Core AI integration (0.2.0)
 
 All requests pass through `AI_Client_Adapter` to `wp_ai_client_prompt()`. Core
 selects a compatible text model from the site's configured providers. Use

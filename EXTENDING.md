@@ -633,7 +633,7 @@ if ( ! is_wp_error( $result ) ) {
 
 ## AI provider settings
 
-Version 0.1.0 requires WordPress 7.0+ and a separately installed and configured
+Version 0.2.0 requires WordPress 7.0+ and a separately installed and configured
 text-generation provider. Manage credentials in WordPress Settings > Connectors,
 never in this plugin. All built-in generation paths use `AI_Client_Adapter` and
 core's public `wp_ai_client_prompt()` API. No standalone SDK is loaded.

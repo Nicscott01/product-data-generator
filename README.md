@@ -21,6 +21,10 @@ A powerful WooCommerce plugin that uses AI to automatically generate product des
 - PHP 7.4+
 - WooCommerce 7.0+
 - A separately installed, active AI provider with valid credentials in **Settings > Connectors**
+- Rank Math or Yoast SEO, only for generating and saving SEO fields
+
+0.2.0 was checked on WordPress 7.2, WooCommerce 11.4.2 and AI Provider for
+Anthropic 1.0.6, with offline provider responses.
 
 ## Installation
 
@@ -29,15 +33,14 @@ A powerful WooCommerce plugin that uses AI to automatically generate product des
 3. Install a compatible provider separately, such as the official [AI Provider for Anthropic](https://wordpress.org/plugins/ai-provider-for-anthropic/).
 4. Configure that provider through WordPress **Settings > Connectors** (or the provider's supported site-owned configuration).
 
-Product Data Generator 0.1.0 uses core's public `wp_ai_client_prompt()` API. It
+Product Data Generator 0.2.0 uses core's public `wp_ai_client_prompt()` API. It
 ships no AI SDK, provider, credentials, or Composer runtime libraries; no plugin
 `composer install` is required. Do not install the old standalone AI Client
 alongside WordPress core. Provider installation and credentials belong to the site.
 
-**Breaking upgrade:** deploy 0.1.0 together with WordPress 7.0+ and a configured
-provider. Do not deploy it alone to WordPress 6.9. For the Perkins Cove 7.1
-rollout, validation limits, and rollback checklist, see
-[the compatibility review](docs/WORDPRESS-7.1-IMPLEMENTATION-REVIEW.md).
+Setting up a pilot on a client's staging site? Follow
+[docs/PILOT_SETUP.md](docs/PILOT_SETUP.md). Upgrading from 0.1.0? Read the
+[0.2.0 changelog](#020) first.
 
 ### Provider and model selection
 
@@ -51,7 +54,7 @@ selection policy. If no compatible model is available, generation returns an err
 `ai_settings.model` is retained as an unused legacy configuration key; it does
 not select a model. See [extension examples](EXTENDING.md#ai-provider-settings).
 
-Maximum-token settings are unchanged. Temperature is omitted unless
+Each request sets its own output-token limit. Temperature is omitted unless
 `product_data_generator_send_temperature` explicitly enables it and a non-null
 value is supplied. Manual editor generation supplies no temperature.
 
@@ -59,6 +62,22 @@ When the expected model is Anthropic's Claude 5 or later, the plugin asks for at
 least 4000 output tokens (thinking counts against the limit) and never sends
 temperature. The expected model is the first preference, or core's own pick when
 there are no preferences.
+
+## Bulk generation
+
+**Products → All Queues** holds the bulk generation queues. Pick products with the fields:
+status, categories, specific products, stock, custom field equals and limit. A
+product must match every field filled in, and an empty selection picks nothing.
+There is no query or code box. Update the queue, use **Preview Queue**, then
+**Start Queue** and check the summary before **Start now**.
+
+With draft review off, a queue fills only empty descriptions, short descriptions
+and SEO fields, unless **Replace existing text** is ticked. **Undo this run**,
+under Progress, restores those fields where nobody has edited them since; it does
+not undo custom steps, images or status changes, and history is kept for 30 days.
+With draft review on, a queue only prepares drafts. Products that keep failing
+are listed under **Products → Needs attention**. See the
+[queue guide](docs/QUEUE_SYSTEM.md).
 
 ## Matcher integration
 
@@ -73,7 +92,7 @@ catalog: an account that has it can read, generate, edit, approve and reject
 drafts for every product, without WordPress edit rights to any of them. Give it
 only to accounts trusted with all products.
 
-With review off, **Generate** in the product editor only returns text for the
+Draft review is off on a new installation. With it off, **Generate** in the product editor only returns text for the
 description, short description and SEO fields. **Apply to Product** cleans it,
 saves that one box and updates the editor. Custom templates still run their own
 save step on Generate. Generated HTML is cleaned before any built-in field is saved.
@@ -135,7 +154,7 @@ $generator->save( $result['content'] );
 Generates comprehensive, engaging product descriptions optimized for e-commerce.
 
 **Features:**
-- 300-500 words
+- 150-300 words
 - SEO-friendly
 - Highlights benefits and features
 - Professional tone
@@ -150,16 +169,11 @@ Creates concise, impactful product summaries.
 - Perfect for product cards
 
 ### Product SEO (`product_seo`)
-Generates SEO-optimized content with keyword integration.
-
-**Features:**
-- Keyword-optimized
-- Structured with headings
-- Search intent matching
-- Schema markup support
-
-In draft mode, the template generates separate SEO meta title, meta description,
-and focus keyword drafts for the active SEO plugin.
+Generates search metadata: SEO meta title, meta description and focus keyword.
+The product box, queues and draft review save these into Rank Math or Yoast
+(Rank Math wins if both are active). Calling this template from PHP or the REST
+generate route returns page copy (300-500 words) instead, which is not saved to a
+product field.
 
 ### Product Image Alt Text (`product_image_alt`)
 
@@ -268,6 +282,8 @@ See [TEMPLATE_SYSTEM.md](TEMPLATE_SYSTEM.md) for complete hooks documentation.
 ## Documentation
 
 - **[QUICKSTART.md](QUICKSTART.md)** - Get started in 5 minutes
+- **[docs/PILOT_SETUP.md](docs/PILOT_SETUP.md)** - Pilot setup on a staging site
+- **[EXTENDING.md](EXTENDING.md)** - Custom templates, savers and hooks
 - **[TEMPLATE_SYSTEM.md](TEMPLATE_SYSTEM.md)** - Comprehensive system documentation
 - **[FILE_STRUCTURE.md](FILE_STRUCTURE.md)** - Architecture and file structure
 - **[examples.php](examples.php)** - 14 practical code examples
@@ -301,18 +317,13 @@ WP_CLI::add_command( 'product generate', function( $args ) {
 
 ### REST API
 
-```php
-register_rest_route( 'pdg/v1', '/generate/(?P<id>\d+)', [
-    'methods' => 'POST',
-    'callback' => function( $request ) {
-        return ProductDataGenerator\generate_product_content( 
-            $request->get_param( 'id' ) 
-        );
-    },
-]);
-```
+The plugin registers `POST /wp-json/product-data-generator/v1/generate/{product_id}`.
+The caller needs permission to edit that product. Optional parameters are
+`template` (default `product_description`) and `auto_save` (default false). The
+draft review routes are described in the
+[REST contract](docs/MATCHER_INTEGRATION.md).
 
-See [examples.php](examples.php) for more complete examples.
+See [examples.php](examples.php) for more PHP examples.
 
 ## Best Practices
 
@@ -325,14 +336,6 @@ See [examples.php](examples.php) for more complete examples.
 7. ✅ Cache generated content when possible
 
 ## Troubleshooting
-
-### Recent Queue Failure Explanation
-
-In May 2026, a product queue failed because the AI service stopped accepting one of the optional tuning settings this plugin was sending with each request: `temperature`.
-
-In client-friendly terms: the plugin was still asking the AI service to use an older "creativity level" control. The AI provider changed its rules for the current model and now rejects that setting. Because every book in the queue used the same AI request format, each book failed for the same reason. The products were not bad, and the queue itself was not broken; the AI request needed to be updated to match the provider's current requirements.
-
-Version `0.0.4` stopped sending that setting by default and added clearer logging when a queue item fails, so future issues should show a useful reason in the WordPress debug log. Version `0.0.5` removes the temperature controls from the admin interface so the settings shown to staff match what the AI service now supports.
 
 ### Common Issues
 
@@ -359,9 +362,7 @@ if ( is_wp_error( $result ) ) {
 
 ## Roadmap
 
-- [ ] Admin UI for easy generation from product edit screen
-- [ ] Bulk generation admin interface
-- [ ] Generation history and versioning
+- [ ] Draft review screen inside WordPress
 - [ ] A/B testing for generated content
 - [ ] Multi-language support
 - [ ] More built-in templates
@@ -388,11 +389,12 @@ Contributions are welcome! Please:
 
 - **Author**: Nic Scott
 - **Company**: [Creare Web Solutions](https://crearewebsolutions.com)
-- **License**: GPL v2 or later
+- **License**: GPL-2.0-or-later
 
 ## License
 
-This plugin is licensed under the GPL v2 or later.
+Copyright (c) 2025 Nic Scott. Licensed under GPL-2.0-or-later; the full text is
+in [LICENSE](LICENSE).
 
 ```
 This program is free software; you can redistribute it and/or modify
@@ -411,11 +413,44 @@ GNU General Public License for more details.
 - Only the first model preference is checked. If it is unavailable and a later one
   is Claude 5 or later, the requested token limit is kept (short generations can
   fail), and an opted-in temperature makes core pick an older model.
+- Bulk-run and Undo limits are listed in
+  [docs/PILOT_SETUP.md](docs/PILOT_SETUP.md#known-limits).
 
 ## Changelog
 
-### Unreleased
-- With a Claude 5+ Anthropic model, allow at least 4000 output tokens and omit temperature.
+### 0.2.0
+
+**Before and after updating, if you run a site with 0.1.0:**
+
+1. **Pick the products again on every old queue.** The free-form query box is
+   gone and saved queries are not converted. An old queue shows **Choose products
+   again**, keeps its old text read-only, and does not run until you pick its
+   products and update it.
+2. **Check queues that used to rewrite text.** Queues now keep existing text
+   unless **Replace existing text** is ticked. A queue that relied on rewriting
+   can still publish a product after filling a different field.
+3. **Update custom savers.** Each must confirm every save, or its step fails in
+   queue runs. See [Confirming a custom save](EXTENDING.md#confirming-a-custom-save).
+
+**Changes:**
+
+- Queues pick products from plain fields, and an empty selection picks nothing.
+- With draft review off, **Generate** in the product box saves nothing for the
+  description, short description and SEO fields until **Apply to Product**.
+  Generated HTML is cleaned before any built-in field is saved.
+- The `/product/{id}` and `/prompt/{id}` REST routes are removed, and
+  `/generate/{id}` requires permission to edit that product.
+- Without draft review, bulk runs fill only empty fields, confirm the real counts
+  before starting, and can be undone under Progress.
+- Failed work is reported as failed, a product is marked generated only after its
+  text is saved, and queues stay visible and keep their status on Update.
+- Failing products are tried at most three times, with a delay between, then listed
+  under **Products → Needs attention**. The unused **Retry failed generations**
+  checkbox is removed.
+- With Claude 5 or later Anthropic models, requests allow at least 4000 output
+  tokens and send no temperature.
+- The licence is now GPL-2.0-or-later in the `LICENSE` file, the plugin header,
+  `composer.json` and this README. 0.1.0 shipped an MIT `LICENSE` file.
 
 ### 0.1.0
 - Require WordPress 7.0+ and use its public AI Client API through one shared adapter.

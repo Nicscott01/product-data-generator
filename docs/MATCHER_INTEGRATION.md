@@ -25,7 +25,7 @@ WooCommerce product, without WordPress edit rights to any of them. Give it only 
 accounts trusted with all products.
 The identity recorded on an edit or review is the authenticated WordPress user.
 
-### Example brand voice for MoonDance
+### Example brand voice
 
 > Write in a warm, knowledgeable voice for people discovering handmade and
 > artisan jewelry. Describe the piece and its craftsmanship in plain language.
@@ -136,7 +136,7 @@ On a generation error, the previous pending drafts remain available.
 
 ## Scheduled generation
 
-In **Products → Bulk Generation**, configure the existing product query for
+In **Products → All Queues**, configure the existing product query for
 the products Matcher will show. Enable **Generate AI Content** and select the
 templates. Enable recurring runs at the intended overnight time, using 1,440
 minutes for a daily run. The queue preview shows how many generation requests
