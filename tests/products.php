@@ -160,6 +160,29 @@ try {
     update_post_meta( $broken, '_pdg_product_picks', [ 'statuses' => [ 'publish' ], 'ids' => [ 'abc' ] ] );
     pick_check( 'invalid_picks' === Queue_Processor::preview_queue( $broken )->get_error_code(), 'A stored filter that reads as empty is refused, not widened.' );
 
+    foreach ( [
+        'a junk ID'          => [ 'statuses' => [ 'draft' ], 'ids' => [ 'abc' ] ],
+        'a mix of IDs'       => [ 'ids' => [ $a, 'abc' ] ],
+        'a negative ID'      => [ 'ids' => [ '-' . $a ] ],
+        'a text category'    => [ 'statuses' => [ 'publish' ], 'categories' => 'books' ],
+        'an unknown status'  => [ 'statuses' => [ 'publish', 'sold' ] ],
+        'an unknown stock'   => [ 'statuses' => [ 'publish' ], 'stock' => 'some' ],
+        'a zero limit'       => [ 'statuses' => [ 'publish' ], 'limit' => '0' ],
+        'an unknown field'   => [ 'statuses' => [ 'publish' ], 'tag' => 'x' ],
+    ] as $case => $input ) {
+        $invalid = pick_queue( [ 'pdg_picks' => $input ] );
+        $preview = Queue_Processor::preview_queue( $invalid );
+        $start = Queue_Processor::start_queue( $invalid );
+        pick_check( is_wp_error( $preview ) && 'invalid_picks' === $preview->get_error_code() && is_wp_error( $start ) && 'invalid_picks' === $start->get_error_code(), "Saving $case keeps the queue unrunnable." );
+        pick_check( false !== strpos( pick_render( $invalid ), 'not valid' ), "The queue screen says why: $case." );
+        Queue_Processor::pause_queue( $invalid ); // Only does something if it wrongly started.
+    }
+    pick_save( $invalid, [ 'pdg_picks' => [ 'ids' => [ $a ] ] ] );
+    pick_check( ! is_wp_error( Queue_Processor::preview_queue( $invalid ) ), 'Saving valid picks makes it runnable again.' );
+    update_post_meta( $invalid, '_pdg_product_picks', [ 'ids' => [ $a, 'abc' ] ] );
+    $preview = Queue_Processor::preview_queue( $invalid );
+    pick_check( is_wp_error( $preview ) && 'invalid_picks' === $preview->get_error_code(), 'A stored mix of valid and invalid values is refused.' );
+
     $limited = pick_queue( [ 'pdg_picks' => [ 'ids' => [ $b, $a ], 'limit' => '1' ] ] );
     $preview = Queue_Processor::preview_queue( $limited );
     pick_check( 1 === $preview['product_count'] && $b === (int) $preview['preview_products'][0]['id'], 'Limit takes picked IDs in the order picked.' );
@@ -254,6 +277,25 @@ try {
     update_option( 'pdg_settings', [ 'draft_mode' => true ] );
     pick_check( false === pick_box( 'pdg_apply_content', $a, 'product_description', [ 'content' => 'x' ] )['success'] && $held === pick_snapshot( $a ), 'Apply cannot bypass draft review.' );
     update_option( 'pdg_settings', [ 'draft_mode' => false ] );
+
+    // Two saves that both loaded the product before either wrote keep both fields.
+    $first = wc_get_product( $b );
+    $second = wc_get_product( $b );
+    ProductDataGenerator\Auto_Save_Handler::write( 'product_description', $first, 'New description' );
+    ProductDataGenerator\Auto_Save_Handler::write( 'product_short_description', $second, 'New excerpt' );
+    $both = pick_snapshot( $b );
+    pick_check( 'New description' === $both[0] && 'New excerpt' === $both[1], 'A save writes only its own field.' );
+
+    // A write the database refuses is an error and is not recorded.
+    $held_b = pick_snapshot( $b );
+    add_filter( 'wp_insert_post_empty_content', '__return_true' );
+    $failed = pick_box( 'pdg_apply_content', $b, 'product_description', [ 'content' => 'Never stored' ] );
+    remove_filter( 'wp_insert_post_empty_content', '__return_true' );
+    pick_check( false === $failed['success'] && $held_b === pick_snapshot( $b ), 'A failed write is reported and not marked generated.' );
+
+    // Apply answers with the SEO values it saved and no others, so the editor keeps unsaved text.
+    $partial = pick_box( 'pdg_apply_content', $b, 'product_seo', [ 'content' => wp_json_encode( [ 'meta_title' => 'Only a title' ] ) ] );
+    pick_check( $partial['success'] && [ 'meta_title' ] === array_keys( $partial['data']['seo'] ) && [ 'meta_title' ] === array_keys( $partial['data']['meta_keys'] ), 'Apply returns only the saved SEO keys.' );
 
     // A role with product editing but no right to this product.
     add_role( 'pdg_own_products', 'PDG own products', [ 'read' => true, 'edit_products' => true ] );

@@ -233,31 +233,37 @@
         });
 
         /**
-         * Get content from editor (TinyMCE or Block Editor)
+         * TinyMCE, only while its Visual tab is showing. In Text mode it is hidden and stale.
          */
-        function getEditorContent(editorId) {
-            // Try TinyMCE first
-            if (typeof tinymce !== 'undefined' && tinymce.get(editorId)) {
-                return tinymce.get(editorId).getContent();
-            }
-            
-            // Try Block Editor
-            if (editorId === 'content' && typeof wp !== 'undefined' && wp.data && wp.data.select('core/editor')) {
-                return wp.data.select('core/editor').getEditedPostContent();
-            }
-            
-            // Fallback to textarea
-            return $('#' + editorId).val();
+        function visualEditor(editorId) {
+            const editor = typeof tinymce !== 'undefined' && tinymce.get(editorId);
+            return editor && !editor.isHidden() ? editor : null;
         }
 
         /**
-         * Show saved content in the classic editor (both tabs) or the block editor
+         * What the person currently sees in the editor, saved or not
+         */
+        function getEditorContent(editorId) {
+            const editor = visualEditor(editorId);
+            if (editor) {
+                return editor.getContent();
+            }
+            if ($('#' + editorId).length) {
+                return $('#' + editorId).val();
+            }
+            const blocks = window.wp && wp.data && wp.data.select('core/editor');
+            return editorId === 'content' && blocks ? blocks.getEditedPostContent() : '';
+        }
+
+        /**
+         * Show saved content in the classic editor (either tab) or the block editor
          */
         function setEditorContent(editorId, content) {
-            const autop = window.switchEditors && window.switchEditors.wpautop;
-            if (typeof tinymce !== 'undefined' && tinymce.get(editorId)) {
-                tinymce.get(editorId).setContent(autop ? autop(content) : content);
-            } else if (editorId === 'content' && window.wp && wp.data && wp.data.dispatch('core/editor')) {
+            const editor = visualEditor(editorId);
+            if (editor) {
+                const autop = window.switchEditors && window.switchEditors.wpautop;
+                editor.setContent(autop ? autop(content) : content);
+            } else if (!$('#' + editorId).length && editorId === 'content' && window.wp && wp.data && wp.data.dispatch('core/editor')) {
                 wp.data.dispatch('core/editor').editPost({ content: content });
                 return;
             }
@@ -269,19 +275,35 @@
          */
         function setSeoFields(seo, metaKeys) {
             const yoast = window.wp && wp.data && wp.data.dispatch('yoast-seo/editor');
+            const has = function(field) {
+                return Object.prototype.hasOwnProperty.call(seo, field);
+            };
             if (yoast) {
-                if (yoast.updateData) {
-                    yoast.updateData({ title: seo.meta_title, description: seo.meta_description });
+                const data = {};
+                if (has('meta_title')) {
+                    data.title = seo.meta_title;
                 }
-                if (yoast.setFocusKeyword) {
+                if (has('meta_description')) {
+                    data.description = seo.meta_description;
+                }
+                if (yoast.updateData && Object.keys(data).length) {
+                    yoast.updateData(data);
+                }
+                if (yoast.setFocusKeyword && has('focus_keyword')) {
                     yoast.setFocusKeyword(seo.focus_keyword);
                 }
             }
             const rank = window.wp && wp.data && wp.data.dispatch('rank-math');
-            if (rank && rank.updateTitle) {
-                rank.updateTitle(seo.meta_title);
-                rank.updateDescription(seo.meta_description);
-                rank.updateKeywords(seo.focus_keyword);
+            if (rank) {
+                if (has('meta_title') && rank.updateTitle) {
+                    rank.updateTitle(seo.meta_title);
+                }
+                if (has('meta_description') && rank.updateDescription) {
+                    rank.updateDescription(seo.meta_description);
+                }
+                if (has('focus_keyword') && rank.updateKeywords) {
+                    rank.updateKeywords(seo.focus_keyword);
+                }
             }
             Object.keys(metaKeys).forEach(function(field) {
                 const key = metaKeys[field];

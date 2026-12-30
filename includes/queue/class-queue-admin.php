@@ -132,6 +132,11 @@ class Queue_Admin {
                 </div>
             <?php endif; ?>
 
+            <?php $invalid = Product_Picks::invalid_message( $post->ID ); ?>
+            <?php if ( '' !== $invalid ) : ?>
+                <div class="notice notice-error inline"><p><?php echo esc_html( $invalid ); ?></p></div>
+            <?php endif; ?>
+
             <?php if ( '' !== $old_text ) : ?>
                 <details class="pdg-old-picks" <?php echo $needs_repick ? 'open' : ''; ?>>
                     <summary><?php esc_html_e( 'Previous product selection text (kept for reference, no longer used)', 'product-data-generator' ); ?></summary>

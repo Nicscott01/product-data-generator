@@ -19,7 +19,10 @@ WooCommerce integration when staff publish a product card.
    with Matcher's credentials and use HTTP Basic authentication over HTTPS.
    [WordPress Application Passwords](https://developer.wordpress.org/rest-api/reference/application-passwords/)
 
-The reviewer role grants draft API access for the site's WooCommerce products.
+The reviewer role grants draft API access to the whole catalog: any account with
+`pdg_review_drafts` can read, generate, edit, approve and reject drafts for every
+WooCommerce product, without WordPress edit rights to any of them. Give it only to
+accounts trusted with all products.
 The identity recorded on an edit or review is the authenticated WordPress user.
 
 ### Example brand voice for MoonDance

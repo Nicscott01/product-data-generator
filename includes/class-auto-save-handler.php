@@ -78,7 +78,7 @@ class Auto_Save_Handler {
     /**
      * Clean and save one built-in field. Never blanks a field.
      *
-     * @return true|\WP_Error
+     * @return array|\WP_Error What was written: SEO field => meta key, or field => post column.
      */
     public static function write( $template_id, $product, $content ) {
         $value = self::clean( $template_id, $content );
@@ -91,19 +91,56 @@ class Auto_Save_Handler {
             if ( ! $keys ) {
                 return new \WP_Error( 'pdg_no_seo_plugin', __( 'SEO fields require Rank Math or Yoast.', 'product-data-generator' ) );
             }
-            foreach ( array_intersect_key( $value, $keys ) as $field => $text ) {
-                update_post_meta( $product->get_id(), $keys[ $field ], wp_slash( $text ) );
+            $saved = array_intersect_key( $keys, $value );
+            foreach ( $saved as $field => $key ) {
+                $id = $product->get_id();
+                $before = (string) get_post_meta( $id, $key, true );
+                $result = update_post_meta( $id, $key, wp_slash( $value[ $field ] ) );
+                // False also means "unchanged", so it is a failure only if a change was wanted.
+                if ( false === $result && $before !== $value[ $field ] ) {
+                    return self::write_failed();
+                }
             }
-            return true;
+            return $saved ? $saved : self::nothing_to_save();
         }
 
-        if ( 'product_description' === $template_id ) {
-            $product->set_description( $value );
-        } else {
-            $product->set_short_description( $value );
+        $column = 'product_description' === $template_id ? 'post_content' : 'post_excerpt';
+        return self::write_column( $product->get_id(), $column, $value );
+    }
+
+    /**
+     * Change one column of a product. Saving through the WooCommerce object would
+     * also rewrite the other description from whatever was loaded earlier.
+     */
+    private static function write_column( $product_id, $column, $value ) {
+        $write = static function() use ( $product_id, $column, $value ) {
+            // wp_update_post() fills the other columns from cache, so read them again under the lock.
+            clean_post_cache( $product_id );
+            $before = (string) get_post_field( $column, $product_id, 'raw' );
+            $result = wp_update_post( wp_slash( [ 'ID' => $product_id, $column => $value ] ), true );
+            if ( is_wp_error( $result ) || ! $result
+                || ( $before !== $value && (string) get_post_field( $column, $product_id, 'raw' ) === $before ) ) {
+                return self::write_failed();
+            }
+            return [ $column => $column ];
+        };
+
+        // The same lock draft approval takes; wait a moment for another save to finish.
+        for ( $attempt = 0; $attempt < 25; ++$attempt ) {
+            $written = Draft_Store::locked( [ 'product_' . $product_id ], $write );
+            if ( ! is_wp_error( $written ) || 'pdg_draft_busy' !== $written->get_error_code() ) {
+                break;
+            }
+            usleep( 200000 );
         }
-        $product->save();
-        return true;
+        if ( ! is_wp_error( $written ) ) {
+            do_action( 'woocommerce_update_product', $product_id, wc_get_product( $product_id ) );
+        }
+        return $written;
+    }
+
+    private static function write_failed() {
+        return new \WP_Error( 'pdg_write_failed', __( 'The product could not be saved. Try again.', 'product-data-generator' ) );
     }
 
     public static function record_generated( $product_id, $template_id ) {

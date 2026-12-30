@@ -43,8 +43,8 @@ Preview and Start use the saved fields. With a limit, both look past products wi
 no work due until they fill it or reach the end.
 
 **Queues saved by earlier releases** used a free-form query. They show **Choose
-products again** and will not preview, start or run on a schedule until products
-are picked and the queue is updated. The old text is shown read-only and kept.
+products again** and will not preview or start until products are picked and the
+queue is updated. A schedule can still exist for it, but each run refuses to start. The old text is shown read-only and kept.
 
 ### Selecting Templates
 

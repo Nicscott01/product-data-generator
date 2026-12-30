@@ -67,6 +67,11 @@ Give Matcher's WordPress account the **Product Draft Reviewer** role and create
 an application password for it. Matcher can list, generate, edit, approve, and
 reject drafts under `/wp-json/product-data-generator/v1/drafts`.
 
+The **Product Draft Reviewer** capability (`pdg_review_drafts`) covers the whole
+catalog: an account that has it can read, generate, edit, approve and reject
+drafts for every product, without WordPress edit rights to any of them. Give it
+only to accounts trusted with all products.
+
 With review off, **Generate** in the product editor only returns text for the
 description, short description and SEO fields. **Apply to Product** cleans it,
 saves that one box and updates the editor. Custom templates still run their own

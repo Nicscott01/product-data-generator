@@ -61,8 +61,72 @@ class Product_Picks {
         return self::sanitize( get_post_meta( $queue_id, self::META, true ) );
     }
 
+    /** Names of the fields holding anything sanitize() would drop or change. */
+    private static function invalid_fields( $input ) {
+        if ( '' === $input ) {
+            return []; // Nothing saved.
+        }
+        if ( ! is_array( $input ) ) {
+            return [ __( 'Products', 'product-data-generator' ) ];
+        }
+        $labels = [
+            'statuses'   => __( 'Status', 'product-data-generator' ),
+            'categories' => __( 'Categories', 'product-data-generator' ),
+            'ids'        => __( 'Specific products', 'product-data-generator' ),
+            'stock'      => __( 'Stock', 'product-data-generator' ),
+            'meta_key'   => __( 'Custom field name', 'product-data-generator' ),
+            'meta_value' => __( 'Custom field value', 'product-data-generator' ),
+            'limit'      => __( 'Limit', 'product-data-generator' ),
+        ];
+        $positive = static function( $value ) {
+            return ( is_int( $value ) || is_string( $value ) ) && (string) absint( $value ) === (string) $value && absint( $value ) > 0;
+        };
+        $invalid = [];
+        foreach ( $input as $key => $value ) {
+            if ( 'present' === $key || 'invalid' === $key ) {
+                continue;
+            }
+            if ( ! isset( $labels[ $key ] ) ) {
+                $invalid[] = sanitize_key( $key );
+                continue;
+            }
+            if ( 'statuses' === $key ) {
+                $valid = is_array( $value ) && array_filter( $value, 'is_string' ) === $value && ! array_diff( $value, array_keys( self::statuses() ) );
+            } elseif ( 'categories' === $key || 'ids' === $key ) {
+                $valid = is_array( $value ) && array_filter( $value, $positive ) === $value;
+            } elseif ( 'stock' === $key ) {
+                $valid = '' === $value || ( is_string( $value ) && isset( self::stock_statuses()[ $value ] ) );
+            } elseif ( 'limit' === $key ) {
+                $valid = '' === $value || 0 === $value || $positive( $value ); // 0 is how "no limit" is stored.
+            } else {
+                $valid = is_scalar( $value ) && wp_check_invalid_utf8( (string) $value ) === (string) $value;
+            }
+            if ( ! $valid ) {
+                $invalid[] = $labels[ $key ];
+            }
+        }
+        return $invalid;
+    }
+
     public static function save( $queue_id, $input ) {
-        update_post_meta( $queue_id, self::META, wp_slash( self::sanitize( $input ) ) );
+        $picks = self::sanitize( $input );
+        // Remember what had to be left out, so the queue stays off until it is saved again.
+        $invalid = self::invalid_fields( $input );
+        if ( $invalid ) {
+            $picks['invalid'] = $invalid;
+        }
+        update_post_meta( $queue_id, self::META, wp_slash( $picks ) );
+    }
+
+    /** Why the saved selection cannot be used, or an empty string. */
+    public static function invalid_message( $queue_id ) {
+        $stored = get_post_meta( $queue_id, self::META, true );
+        $invalid = array_merge( self::invalid_fields( $stored ), isset( $stored['invalid'] ) ? (array) $stored['invalid'] : [] );
+        if ( ! $invalid ) {
+            return '';
+        }
+        /* translators: %s: product field names */
+        return sprintf( __( 'These product fields had a value that is not valid: %s. Check the fields, then update the queue.', 'product-data-generator' ), implode( ', ', array_unique( $invalid ) ) );
     }
 
     public static function old_text( $queue_id ) {
@@ -88,17 +152,15 @@ class Product_Picks {
      * @return array|\WP_Error
      */
     public static function query_args( $queue_id ) {
+        $invalid = self::invalid_message( $queue_id );
+        if ( '' !== $invalid ) {
+            return new \WP_Error( 'invalid_picks', $invalid );
+        }
         if ( self::needs_repick( $queue_id ) ) {
             return new \WP_Error( 'choose_products_again', __( 'Choose products again: this queue was saved before the product fields. Pick its products and update the queue.', 'product-data-generator' ) );
         }
 
-        $stored = get_post_meta( $queue_id, self::META, true );
-        $picks = self::sanitize( $stored );
-        foreach ( $picks as $key => $value ) {
-            if ( ! empty( $stored[ $key ] ) && ( [] === $value || '' === $value ) ) {
-                return new \WP_Error( 'invalid_picks', __( 'A saved product field is not valid. Pick the products again and update the queue.', 'product-data-generator' ) );
-            }
-        }
+        $picks = self::get( $queue_id );
         if ( '' === $picks['meta_key'] && '' !== $picks['meta_value'] ) {
             return new \WP_Error( 'incomplete_picks', __( 'Enter the custom field name that goes with the value.', 'product-data-generator' ) );
         }

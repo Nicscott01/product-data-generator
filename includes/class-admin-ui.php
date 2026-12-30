@@ -359,9 +359,9 @@ class Admin_UI {
         clean_post_cache( $product_id );
         $response = [ 'template_id' => $template_id ];
         if ( 'product_seo' === $template_id ) {
-            $keys = SEO_Fields::keys();
-            $response['seo'] = SEO_Fields::read( $product_id );
-            $response['meta_keys'] = $keys;
+            // Only what was saved, so unsaved text in the other SEO fields survives.
+            $response['seo'] = array_intersect_key( SEO_Fields::read( $product_id ), $saved );
+            $response['meta_keys'] = $saved;
         } else {
             $response['content'] = get_post_field( 'product_description' === $template_id ? 'post_content' : 'post_excerpt', $product_id, 'raw' );
         }
