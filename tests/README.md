@@ -7,7 +7,7 @@ needs PHP 7.4+ and no external dependencies:
 composer validate --strict
 composer test
 php test-autoloader.php
-python3 tests/package.py /private/tmp/product-data-generator-0.1.0-review.zip
+python3 tests/package.py /private/tmp/product-data-generator-0.2.0.zip
 ```
 
 `package.py` reads the working tree and export attributes, so it includes the

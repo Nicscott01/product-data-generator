@@ -3,17 +3,17 @@
  * Plugin Name: Product Data Generator
  * Plugin URI: https://github.com/Nicscott01/product-data-generator
  * Description: A WooCommerce product data generator that uses AI to automatically generate product descriptions, short descriptions, and other product data. Includes developer hooks for customizing AI context.
- * Version: 0.1.0
+ * Version: 0.2.0
  * Author: Nic Scott
  * Author URI: https://crearewebsolutions.com
- * License: GPL v2 or later
+ * License: GPL-2.0-or-later
  * License URI: https://www.gnu.org/licenses/gpl-2.0.html
  * Text Domain: product-data-generator
  * Domain Path: /languages
  * Requires at least: 7.0
  * Requires PHP: 7.4
  * WC requires at least: 7.0
- * WC tested up to: 8.5
+ * WC tested up to: 11.4
  */
 
 // If this file is called directly, abort.
@@ -21,7 +21,7 @@ if ( ! defined( 'WPINC' ) ) {
     die;
 }
 
-define( 'PRODUCT_DATA_GENERATOR_VERSION', '0.1.0' );
+define( 'PRODUCT_DATA_GENERATOR_VERSION', '0.2.0' );
 define( 'PRODUCT_DATA_GENERATOR_PLUGIN_DIR', plugin_dir_path( __FILE__ ) );
 define( 'PRODUCT_DATA_GENERATOR_PLUGIN_URL', plugin_dir_url( __FILE__ ) );
 
