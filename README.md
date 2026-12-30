@@ -104,9 +104,10 @@ See the [REST contract and staging walkthrough](docs/MATCHER_INTEGRATION.md).
 
 ## Quick Usage
 
-These PHP examples assume draft review is disabled. With it enabled, the helpers
-and the REST generate route save drafts and return `draft_mode` and `drafts`
-instead of `content`. See the [draft configuration example](EXTENDING.md#matcher-integration) when review is enabled.
+These PHP examples assume draft review is disabled. With it enabled, for templates that
+support review (the four built-in ones), the helpers and the REST generate route
+save drafts and return `draft_mode` and `drafts` instead of `content`; other
+templates return an error. See the [draft configuration example](EXTENDING.md#matcher-integration) when review is enabled.
 
 ### Basic Example
 

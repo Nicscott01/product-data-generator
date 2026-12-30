@@ -136,7 +136,7 @@ On a generation error, the previous pending drafts remain available.
 
 ## Scheduled generation
 
-In **Products → All Queues**, configure the existing product query for
+In **Products → All Queues**, use the queue's **Products** fields to pick
 the products Matcher will show. Enable **Generate AI Content** and select the
 templates. Enable recurring runs at the intended overnight time, using 1,440
 minutes for a daily run. The queue preview shows how many generation requests

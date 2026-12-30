@@ -60,6 +60,10 @@ them.
 
 Do this before anything is approved.
 
+**First ask the store to stop editing the picked products' descriptions, short
+descriptions and SEO fields**, including by import or sync, from this export until
+the last draft is approved and any restore is done.
+
 1. Open **Products → All Products → Export**.
 2. Leave columns, product types and categories at "all", choose **Yes, export all
    custom meta**, and press **Generate CSV**.
@@ -105,6 +109,15 @@ A draft run does not fetch product data, replace images or change product status
 
 ## 8. Review and approve
 
+When the run finishes, and before the first approval, export the products again as
+in step 5 and keep that file too.
+
+Write down the `id` of each draft approved for this pilot (the approve response
+and the approved list both return it).
+
+Matcher itself has not been tested end to end with this version: try it on a few
+products on staging first.
+
 The reviewer reads each draft beside the live value in the review tool, edits it
 if needed, then approves or rejects it. Without Matcher, use the
 [REST routes](MATCHER_INTEGRATION.md#rest-contract). Approval writes that field to
@@ -116,18 +129,26 @@ A draft becomes stale if its live field changes first; regenerate it.
 
 - **Undo this run** works only for runs made with draft review **off**. It does
   not undo approved drafts.
-- To take back approvals, restore from the export **one field at a time**. An
-  import overwrites every column it contains, including staff edits made since.
-  1. List what was approved with `GET /drafts?status=approved`. For each draft,
-     compare `live_text` with `draft_text`. If they differ, someone has changed the
-     field since approval: leave that product out, or fix it by hand.
-  2. For one field, copy the CSV and keep only two columns, **ID** and that field
-     (**Description**, **Short description**, or one `Meta: rank_math_…` or
-     `Meta: _yoast_wpseo_…` column). Keep only the rows for products where that
-     field was approved, is unchanged since, and should be restored.
-  3. In **Products → All Products → Import**, choose the copy, tick **Update
+- Keep the store's editing pause (step 5) on until the restore is done.
+- To take back approvals, restore from the step 5 export **one field at a time**.
+  An import overwrites every column it contains, including staff edits.
+  1. List approvals with `GET /drafts?status=approved`. Follow `next_page` until it
+     is null, even past empty pages. Use only the draft ids written down in step 8.
+  2. Export once more to see what is stored now. Restore a field only if you can
+     show both of these. Otherwise skip it and handle it by hand;
+     the step 8 export holds what staff had written before approval.
+     - **Before approval it matched the step 5 export:** the step 5 and step 8
+       exports have the same value, and nobody edited it after that.
+     - **It still holds the approved text:** the stored value (this new export, or
+       the editor's Text tab) is the same as `draft_text`, markup included. A CSV
+       writes line breaks as `\n`. `live_text` is a cleaned display value, so do
+       not rely on it: where markup differs, look at the stored text.
+  3. For one field, copy the step 5 export and keep only two columns, **ID** and
+     that field (**Description**, **Short description**, or one `Meta: rank_math_…`
+     or `Meta: _yoast_wpseo_…` column). Keep only the rows that passed step 2.
+  4. In **Products → All Products → Import**, choose the copy, tick **Update
      existing products**, and check the column mapping before running it.
-  4. Repeat for each other field.
+  5. Repeat steps 3 and 4 for each other field.
 - Check a restored product. An empty cell clears the field. An SEO field that was
   empty on every product has no column in the export, so the importer leaves it as
   it is now: clear it by hand. Alt text is not restored.
