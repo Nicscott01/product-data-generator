@@ -155,6 +155,12 @@ class Auto_Save_Handler {
             if ( $saved ) {
                 return $saved;
             }
+            // A skip only when every field has text: an answer that left an empty one unfilled failed.
+            foreach ( $keys as $key ) {
+                if ( $kept && ! Product_Fields::has_text( $id, $key ) ) {
+                    return self::nothing_to_save();
+                }
+            }
             return $kept
                 ? new \WP_Error( 'pdg_text_kept', __( 'Kept the existing text.', 'product-data-generator' ) )
                 : self::nothing_to_save();

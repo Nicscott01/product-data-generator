@@ -6,7 +6,7 @@
     'use strict';
 
     const QueueAdmin = {
-        dirty: false,
+        saved: '',
 
         init: function() {
             this.bindEvents();
@@ -27,24 +27,25 @@
         },
 
         // Start works from the saved queue, so compare the form with how it loaded.
+        readForm: function() {
+            return $('#post').find('#title, [name^="pdg_"]').not('[name="pdg_queue_nonce"]').serialize();
+        },
+
+        // Taken now, not on window load: that event may already have fired.
         trackChanges: function() {
-            const fields = '#title, [name^="pdg_"]';
-            const read = function() {
-                return $('#post').find(fields).not('[name="pdg_queue_nonce"]').serialize();
-            };
-            // Select boxes and pickers finish setting themselves up after ready.
-            $(window).on('load', function() {
-                const saved = read();
-                $('#post').on('change input', fields, function() {
-                    QueueAdmin.dirty = read() !== saved;
-                    if (QueueAdmin.dirty) {
-                        $('#pdg-confirm').hide();
-                        $('#pdg-start-btn').prop('disabled', false);
-                    } else {
-                        $('#pdg-start-message').hide();
-                    }
-                });
+            this.saved = this.readForm();
+            $('#post').on('change input', '#title, [name^="pdg_"]', function() {
+                if (QueueAdmin.isDirty()) {
+                    $('#pdg-confirm').hide();
+                    $('#pdg-start-btn').prop('disabled', false);
+                } else {
+                    $('#pdg-start-message').hide();
+                }
             });
+        },
+
+        isDirty: function() {
+            return this.readForm() !== this.saved;
         },
 
         showMessage: function(message) {
@@ -147,7 +148,7 @@
             const $btn = $(e.currentTarget);
             $('#pdg-start-message').hide();
 
-            if (this.dirty || $btn.data('unsaved')) {
+            if (this.isDirty() || $btn.data('unsaved')) {
                 this.showMessage(pdgQueue.i18n.unsaved);
                 return;
             }
@@ -183,6 +184,13 @@
 
         startConfirmed: function(e) {
             e.preventDefault();
+
+            if (this.isDirty()) {
+                $('#pdg-confirm').hide();
+                $('#pdg-start-btn').prop('disabled', false);
+                this.showMessage(pdgQueue.i18n.unsaved);
+                return;
+            }
 
             const $confirm = $(e.currentTarget).prop('disabled', true);
             const fail = function(message) {

@@ -199,6 +199,14 @@ try {
     Text_History::undo( $queue, bulk_token( $queue ) );
     bulk_check( ! metadata_exists( 'post', $seo, '_yoast_wpseo_metadesc' ) && 'My title' === get_post_meta( $seo, '_yoast_wpseo_title', true ), 'Undo removes written SEO values.' );
 
+    // An answer with only the kept field saves nothing that was due.
+    bulk_answer( '{"meta_title":"Only a title"}' );
+    $short = bulk_product( 'SEO title only' );
+    update_post_meta( $short, '_yoast_wpseo_title', 'My title' );
+    $queue = bulk_queue( [ $short ], [ 'product_seo' ] );
+    bulk_run( $queue );
+    bulk_check( 1 === bulk_progress( $queue )['failed'] && 'pdg_failed' === get_post_status( $queue ), 'Empty fields left unfilled are a failure, not a skip.' );
+
     bulk_answer( 'A plain article, not JSON.' );
     $plain = bulk_product( 'SEO plain text' );
     $queue = bulk_queue( [ $plain ], [ 'product_seo' ] );
