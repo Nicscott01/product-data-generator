@@ -23,6 +23,7 @@ class Queue_Admin {
         add_action( 'add_meta_boxes_pdg_queue', [ __CLASS__, 'add_metaboxes' ] );
         add_action( 'save_post_pdg_queue', [ __CLASS__, 'save_queue_meta' ], 10, 2 );
         add_action( 'admin_enqueue_scripts', [ __CLASS__, 'enqueue_scripts' ] );
+        add_action( 'wp_ajax_pdg_search_products', [ __CLASS__, 'ajax_search_products' ] );
         add_action( 'wp_ajax_pdg_preview_queue', [ __CLASS__, 'ajax_preview_queue' ] );
         add_action( 'wp_ajax_pdg_start_queue', [ __CLASS__, 'ajax_start_queue' ] );
         add_action( 'wp_ajax_pdg_pause_queue', [ __CLASS__, 'ajax_pause_queue' ] );
@@ -141,6 +142,15 @@ class Queue_Admin {
             <p><?php esc_html_e( 'Products must match every field you fill in. If you fill in none, no products are picked. Save the queue before previewing.', 'product-data-generator' ); ?></p>
             <input type="hidden" name="pdg_picks[present]" value="1">
 
+            <style>
+                /* Long category and product names must not widen a phone screen. */
+                @media screen and (max-width: 782px) {
+                    .pdg-picks .form-table { table-layout: fixed; width: 100%; }
+                    .pdg-picks .select2-container { max-width: 100%; }
+                    .pdg-picks .select2-selection__choice { max-width: 100%; white-space: normal; }
+                }
+            </style>
+
             <table class="form-table" role="presentation">
                 <tr>
                     <th scope="row"><?php esc_html_e( 'Status', 'product-data-generator' ); ?></th>
@@ -171,7 +181,7 @@ class Queue_Admin {
                 <tr>
                     <th scope="row"><label for="pdg-pick-ids"><?php esc_html_e( 'Specific products', 'product-data-generator' ); ?></label></th>
                     <td>
-                        <select id="pdg-pick-ids" name="pdg_picks[ids][]" class="wc-product-search" multiple style="width: 100%;" data-action="woocommerce_json_search_products" data-sortable="true" data-placeholder="<?php esc_attr_e( 'Search by name, SKU or ID', 'product-data-generator' ); ?>">
+                        <select id="pdg-pick-ids" name="pdg_picks[ids][]" class="wc-product-search" multiple style="width: 100%;" data-action="pdg_search_products" data-sortable="true" data-placeholder="<?php esc_attr_e( 'Search by name, SKU or ID', 'product-data-generator' ); ?>">
                             <?php foreach ( $picks['ids'] as $id ) : ?>
                                 <?php $product = wc_get_product( $id ); ?>
                                 <option value="<?php echo esc_attr( $id ); ?>" selected><?php echo esc_html( $product ? wp_strip_all_tags( $product->get_formatted_name() ) : '#' . $id ); ?></option>
@@ -1044,6 +1054,20 @@ class Queue_Admin {
             ],
         ];
         update_post_meta( $post_id, '_pdg_post_actions', $post_actions );
+    }
+
+    /**
+     * WooCommerce's product search, also finding the statuses a queue can pick.
+     */
+    public static function ajax_search_products() {
+        if ( ! current_user_can( 'manage_woocommerce' ) ) {
+            wp_die( -1, 403 );
+        }
+        add_filter( 'woocommerce_search_products_post_statuses', static function() {
+            return array_keys( Product_Picks::statuses() );
+        } );
+        // Checks WooCommerce's search nonce and hides products the user cannot read.
+        \WC_AJAX::json_search_products();
     }
 
     /**

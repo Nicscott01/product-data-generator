@@ -167,6 +167,18 @@ try {
     pick_check( [ $b ] === array_column( get_post_meta( $limited, '_pdg_work_items', true ), 'product_id' ), 'Start processes what Preview counted.' );
     Queue_Processor::pause_queue( $limited );
 
+    // The picker on the queue screen finds drafts by name and SKU, not only by ID.
+    $draft = new WC_Product_Simple( $c );
+    $draft->set_sku( 'PDG-DRAFT-' . $c );
+    $draft->save();
+    preg_match( '/data-action="([^"]+)"[^>]*data-sortable/', pick_render( $limited ), $picker );
+    foreach ( [ 'name' => 'Pick C', 'SKU' => 'PDG-DRAFT-' . $c ] as $by => $term ) {
+        $_GET['term'] = $term;
+        $found = pick_ajax( $picker[1], [ 'security' => wp_create_nonce( 'search-products' ) ] );
+        pick_check( isset( $found[ $c ] ), "The picker finds a draft by $by." );
+    }
+    unset( $_GET['term'] );
+
     // Old queues wait for a person. Their text is shown and kept, never read as a selection.
     $code = "[ 'post__in' => [ $a ],\n  'post_status' => 'O\\'Brien' ]";
     $old = pick_queue( [ 'pdg_query_args' => $code, 'pdg_picks' => [] ] );
