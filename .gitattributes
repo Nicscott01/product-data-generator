@@ -5,3 +5,6 @@
 /debug-queue.php export-ignore
 /.gitignore export-ignore
 /.gitattributes export-ignore
+/.* export-ignore
+/.*/** export-ignore
+/docs/WORDPRESS-7.1-IMPLEMENTATION-REVIEW.md export-ignore

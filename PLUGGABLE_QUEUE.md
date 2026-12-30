@@ -181,7 +181,7 @@ add_action( 'pdg_queue_fetch_data', function($product_id) {
 ### Bookshop Plugin
 - `inc/book-data-miner.php` - Added queue methods, refactored data fetching
 - `inc/class-bulk-refresh-admin.php` - New bulk refresh interface
-- `perkins-cove-bookshop.php` - Include new admin class
+- `your-shop-plugin.php` - Include new admin class
 
 ## Testing Checklist
 

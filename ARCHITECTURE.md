@@ -438,7 +438,7 @@ The system is designed with:
 - **Maintainability**: Clear structure and comprehensive documentation
 
 
-## Core AI boundary (0.1.0)
+## Core AI boundary (0.2.0)
 
 WordPress 7.0+ is required. Manual AJAX and queue processing call the same
 `AI_Client_Adapter` as `AI_Generator` (used by REST and helpers). The adapter

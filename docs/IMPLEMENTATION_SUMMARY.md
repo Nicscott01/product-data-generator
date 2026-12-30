@@ -25,7 +25,7 @@ A complete bulk generation queue system for the Product Data Generator plugin th
 ## Key Features Implemented
 
 ### 1. Custom Post Type: `pdg_queue`
-- Located under **Products → Bulk Generation** menu
+- Located under **Products → All Queues** menu
 - Custom statuses: Processing, Completed, Failed, Paused
 - Capabilities tied to `manage_woocommerce`
 
@@ -209,6 +209,6 @@ Full documentation available in `docs/QUEUE_SYSTEM.md` including:
 - Troubleshooting guide
 - Performance considerations
 
-Version 0.1.0 requires WordPress 7.0+ and a separate provider configured through
+Version 0.2.0 requires WordPress 7.0+ and a separate provider configured through
 Settings > Connectors. Queue generation uses `AI_Client_Adapter` and core's
-`wp_ai_client_prompt()`. See [the compatibility review](WORDPRESS-7.1-IMPLEMENTATION-REVIEW.md).
+`wp_ai_client_prompt()`.

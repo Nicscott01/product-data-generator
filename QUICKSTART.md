@@ -4,7 +4,7 @@
 
 1. Use WordPress 7.0+, PHP 7.4+, and active WooCommerce 7.0+.
 2. Install and activate a compatible AI provider separately; configure its credentials in **Settings > Connectors**.
-3. Activate Product Data Generator 0.1.0. It uses core's `wp_ai_client_prompt()` and requires no bundled SDK or Composer install.
+3. Activate Product Data Generator 0.2.0. It uses core's `wp_ai_client_prompt()` and requires no bundled SDK or Composer install.
 
 Core chooses a compatible text model. Use `product_data_generator_model_preferences`
 for site-specific model selection; `ai_settings.model` is not used. Temperature
@@ -351,4 +351,4 @@ For issues or questions:
 
 ## License
 
-GPL v2 or later
+GPL-2.0-or-later. See [LICENSE](LICENSE).

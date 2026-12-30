@@ -6,7 +6,7 @@ This document records the implementation review before source publication.
 The original bootstrap conflict was
 reproduced and its removal verified on real WordPress 7.1. Generation paths were
 tested against real core/provider code with controlled HTTP fixtures. **Live
-provider generation and the full Perkins Cove deployment remain unverified.**
+provider generation and the full target-site deployment remain unverified.**
 This is not a claim that the production site is ready to upgrade.
 
 ## Scope and preserved state
@@ -82,7 +82,7 @@ provider, with no standalone client SDK. [Official provider](https://wordpress.o
 
 `claude-opus-4-8` is a real documented Anthropic model ID; it was not rejected as
 a typo. Current documentation also lists newer model families. Its availability
-for Perkins Cove's account cannot be verified without that account's configured
+for the target site's account cannot be verified without that account's configured
 provider. An unconditional Anthropic default is brittle across accounts and
 providers, so defaults are now empty and core chooses a compatible text model.
 The site retains its model-preference filter. [Anthropic model identifiers](https://platform.claude.com/docs/en/about-claude/models/model-ids-and-versions),
@@ -199,7 +199,7 @@ description/excerpt save behavior; helper/REST timestamp behavior is unchanged.
 - Check the three narrow call-site changes and preserved public helpers.
 - Review the intentional correction to filtered request messages and the unused
   `ai_settings.model` defaults changing to null.
-- Confirm advisory model fallback is acceptable for Perkins Cove's quality and
+- Confirm advisory model fallback is acceptable for the target site's quality and
   cost requirements; use a site-owned policy when more control is needed.
 - Review the existing manual auto-save behavior, product field mapping and
   site-specific hooks on staging with real book templates.
