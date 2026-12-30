@@ -1123,13 +1123,15 @@ class Queue_Admin {
                 }
             }
             $item .= '</p>';
-            if ( $report ) {
+            // A refused attempt changed nothing, so it has nothing to report.
+            if ( $report && ( $report['restored'] || empty( $report['unfinished'] ) || array_filter( array_intersect_key( $report, array_flip( [ 'left', 'failed', 'denied', 'duplicate' ] ) ) ) ) ) {
                 /* translators: %d: number of fields */
                 $item .= '<p>' . esc_html( sprintf( _n( 'Undo restored %d field.', 'Undo restored %d fields.', $report['restored'], 'product-data-generator' ), $report['restored'] ) ) . '</p>';
                 $lists = [
                     'left'   => __( 'Left alone because they were changed after the run:', 'product-data-generator' ),
                     'failed' => __( 'Could not be restored. Choose Undo this run to try again:', 'product-data-generator' ),
                     'denied' => __( 'Not restored because you cannot edit these products. Their history is kept:', 'product-data-generator' ),
+                    'duplicate' => __( 'Not restored because the field is stored more than once on the product. Remove the duplicate, then choose Undo this run again:', 'product-data-generator' ),
                 ];
                 foreach ( $lists as $key => $heading ) {
                     if ( empty( $report[ $key ] ) ) {
@@ -1177,7 +1179,7 @@ class Queue_Admin {
         $after = isset( $_POST['after'] ) ? (string) absint( $_POST['after'] ) : '0';
         $result = Text_History::undo( $queue_id, $token, 50, '0' === $after ? '' : $after );
         if ( is_wp_error( $result ) ) {
-            wp_send_json_error( [ 'message' => $result->get_error_message() ] );
+            wp_send_json_error( [ 'message' => $result->get_error_message(), 'code' => $result->get_error_code() ] );
         }
 
         if ( $result['busy'] && '' === $result['next'] ) {

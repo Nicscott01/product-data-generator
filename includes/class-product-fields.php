@@ -49,6 +49,14 @@ class Product_Fields {
         return [ 'value' => (string) get_post_meta( $product_id, $key, true ), 'exists' => metadata_exists( 'post', $product_id, $key ) ];
     }
 
+    /** More than one stored row: a single-value write or restore cannot tell them apart. */
+    public static function is_stored_twice( $product_id, $key ) {
+        global $wpdb;
+        return ! in_array( $key, self::COLUMNS, true ) && (int) $wpdb->get_var( $wpdb->prepare(
+            "SELECT COUNT(*) FROM {$wpdb->postmeta} WHERE post_id = %d AND meta_key = %s", $product_id, $key
+        ) ) > 1;
+    }
+
     /** Empty paragraphs, line breaks and spaces are not text. Anything else, embeds included, is. */
     public static function has_text( $product_id, $key ) {
         return ! self::is_blank( self::read( $product_id, $key )['value'] );

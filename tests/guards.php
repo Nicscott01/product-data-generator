@@ -45,13 +45,9 @@ function guard_queue( array $products, array $templates = [ 'product_description
     return $id;
 }
 function guard_drain( $queue_id ) {
-    $store = ActionScheduler::store();
     for ( $round = 0; $round < 10; ++$round ) {
         foreach ( as_get_scheduled_actions( [ 'group' => 'pdg_queue_' . $queue_id, 'status' => 'pending', 'per_page' => 50 ], 'ids' ) as $action_id ) {
-            $action = $store->fetch_action( $action_id );
-            $store->log_execution( $action_id );
-            $action->execute();
-            $store->mark_complete( $action_id );
+            ActionScheduler::runner()->process_action( $action_id );
         }
     }
     Queue_Processor::reconcile_queue( $queue_id );
@@ -122,6 +118,13 @@ $content_write = static function( $id ) {
 wp_set_current_user( 1 );
 $checks = [];
 
+Template_Registry::register( new class() extends ProductDataGenerator\Template {
+    public function __construct() { parent::__construct( 'guard_custom', 'Guard step' ); }
+    protected function aggregate_product_data() { return []; }
+    protected function build_system_prompt() { return 'System'; }
+    protected function build_user_prompt() { return 'User'; }
+} );
+
 $checks['F-1'] = function() use ( $content_write ) {
     $GLOBALS['pdg_guard_answer'] = 'Generated text';
     $id = guard_product();
@@ -158,8 +161,56 @@ $checks['F-2'] = function() {
     add_filter( 'product_data_generator_messages', $interleave );
     guard_run( $queue );
     remove_filter( 'product_data_generator_messages', $interleave );
-    guard_check( 2 === $calls && '' === guard_field( $first ) && '' === guard_field( $late ), 'F-2: a late worker does not write into an undone run.' );
-    guard_check( 0 === guard_records( $queue ), 'F-2: nor does it recreate history.' );
+    guard_check( 2 === $calls && '' === guard_field( $late ), 'F-2: a late worker does not write into a closed run.' );
+    Text_History::undo( $queue, guard_token( $queue ) );
+    guard_check( '' === guard_field( $first ) && 0 === guard_records( $queue ), 'F-2: once it has finished, Undo restores everything.' );
+
+    // While a custom saver is running.
+    $id = guard_product();
+    $queue = guard_queue( [ $id ], [ 'product_description', 'guard_custom' ] );
+    $during = null;
+    $saver = static function( $content, $template, $product_id ) use ( $queue, &$during ) {
+        if ( 'guard_custom' === $template ) {
+            Queue_Processor::pause_queue( $queue );
+            $during = Text_History::undo( $queue, guard_token( $queue ) );
+            do_action( 'product_data_generator_content_saved', $template, $product_id );
+        }
+    };
+    add_action( 'product_data_generator_content_generated', $saver, 10, 3 );
+    guard_run( $queue );
+    remove_action( 'product_data_generator_content_generated', $saver, 10 );
+    guard_check( is_wp_error( $during ) && 'pdg_run_finishing' === $during->get_error_code() && 'Generated text' === guard_field( $id ), 'F-2: Undo restores nothing while a custom saver runs.' );
+    Text_History::undo( $queue, guard_token( $queue ) );
+    guard_check( '' === guard_field( $id ), 'F-2: and restores afterwards.' );
+
+    // While a built-in save is between its history and its write.
+    $first = guard_product();
+    $second = guard_product();
+    $queue = guard_queue( [ $first, $second ] );
+    $during = null;
+    $midwrite = static function( $post_id ) use ( $queue, $second, &$during ) {
+        if ( $post_id === $second && null === $during ) {
+            Queue_Processor::pause_queue( $queue );
+            $during = Text_History::undo( $queue, guard_token( $queue ) );
+        }
+    };
+    add_action( 'pre_post_update', $midwrite );
+    guard_run( $queue );
+    remove_action( 'pre_post_update', $midwrite );
+    guard_check( is_wp_error( $during ) && 'Generated text' === guard_field( $first ), 'F-2: Undo restores nothing while a built-in save is under way.' );
+
+    // A worker that died stops counting after the scheduler's own failure period.
+    $id = guard_product();
+    $queue = guard_queue( [ $id ] );
+    guard_run( $queue );
+    $dead = as_schedule_single_action( time(), Queue_Processor::HOOK_PROCESS_PRODUCT, [ $queue, $id, 'product_description' ], 'pdg_queue_' . $queue );
+    ActionScheduler::store()->log_execution( $dead );
+    guard_check( is_wp_error( Text_History::undo( $queue, guard_token( $queue ) ) ), 'F-2: a running worker blocks Undo.' );
+    $expired = static function() { return 0; };
+    add_filter( 'action_scheduler_failure_period', $expired );
+    guard_check( ! is_wp_error( Text_History::undo( $queue, guard_token( $queue ) ) ) && '' === guard_field( $id ), 'F-2: a dead one does not.' );
+    remove_filter( 'action_scheduler_failure_period', $expired );
+    ActionScheduler::store()->mark_complete( $dead );
 };
 
 $checks['F-3'] = function() {
@@ -207,6 +258,27 @@ $checks['F-4'] = function() use ( $content_write ) {
     guard_check( 'Edited during Undo' === guard_field( $id ) && 1 === count( $undo['left'] ), 'F-4: an edit between check and restore wins.' );
 };
 
+$checks['F-4 rows'] = function() {
+    $GLOBALS['pdg_guard_answer'] = '{"meta_title":"New title","meta_description":"New description","focus_keyword":"kw"}';
+    $id = guard_product();
+    add_post_meta( $id, '_yoast_wpseo_title', 'Original' );
+    add_post_meta( $id, '_yoast_wpseo_title', 'Original' );
+    $queue = guard_queue( [ $id ], [ 'product_seo' ], [ '_pdg_replace_text' => 1 ] );
+    guard_run( $queue );
+    $result = guard_result( $queue, $id, 'product_seo' );
+    guard_check( [ 'Original', 'Original' ] === get_post_meta( $id, '_yoast_wpseo_title' ), 'F-4: a field stored twice is not written.' );
+    guard_check( false === ( $result['success'] ?? null ) && false !== strpos( $result['message'], 'more than once' ), 'F-4: and the reason is given.' );
+
+    $id = guard_product();
+    $queue = guard_queue( [ $id ], [ 'product_seo' ] );
+    guard_run( $queue );
+    add_post_meta( $id, '_yoast_wpseo_title', 'Second copy' );
+    update_post_meta( $id, '_yoast_wpseo_metadesc', '' );
+    $undo = Text_History::undo( $queue, guard_token( $queue ) );
+    guard_check( 2 === count( get_post_meta( $id, '_yoast_wpseo_title' ) ) && 1 === count( $undo['duplicate'] ?? [] ), 'F-4: a field stored twice is not restored.' );
+    guard_check( metadata_exists( 'post', $id, '_yoast_wpseo_metadesc' ) && [ 'SEO description' ] === wp_list_pluck( $undo['left'], 'field' ), 'F-4: present but empty is not the same as absent.' );
+};
+
 $checks['F-5'] = function() {
     $GLOBALS['pdg_guard_answer'] = '{"meta_title":"New title","meta_description":"New description","focus_keyword":"kw"}';
     $id = guard_product();
@@ -228,12 +300,6 @@ $checks['F-5'] = function() {
     guard_run( $queue );
     guard_check( true === ( guard_result( $queue, $id )['success'] ?? null ) && empty( guard_result( $queue, $id )['skipped'] ), 'F-5: replacing with identical text is not a failure.' );
 
-    Template_Registry::register( new class() extends ProductDataGenerator\Template {
-        public function __construct() { parent::__construct( 'guard_custom', 'Guard step' ); }
-        protected function aggregate_product_data() { return []; }
-        protected function build_system_prompt() { return 'System'; }
-        protected function build_user_prompt() { return 'User'; }
-    } );
     $quiet = guard_product();
     $queue = guard_queue( [ $quiet ], [ 'guard_custom' ], [ '_pdg_post_actions' => [ 'change_post_status' => [ 'enabled' => true, 'status' => 'publish' ] ] ] );
     guard_run( $queue );
@@ -331,6 +397,45 @@ $checks['F-10/F-6'] = function() {
     guard_run( $queue );
     wp_delete_post( $id, true );
     guard_check( 0 === guard_records( $queue ), 'F-6: deleting a product removes its history.' );
+};
+
+$checks['F-6 cleanup'] = function() {
+    $GLOBALS['pdg_guard_answer'] = 'Generated text';
+    $denied = guard_product();
+    $queue = guard_queue( [ $denied ] );
+    guard_run( $queue );
+    $token = guard_token( $queue );
+    $deny = static function( $caps, $cap, $user_id, $args ) use ( $denied ) {
+        return 'edit_post' === $cap && (int) ( $args[0] ?? 0 ) === $denied ? [ 'do_not_allow' ] : $caps;
+    };
+    add_filter( 'map_meta_cap', $deny, 10, 4 );
+    Text_History::undo( $queue, $token );
+    remove_filter( 'map_meta_cap', $deny, 10 );
+    $age = static function( $queue, $token ) {
+        $runs = get_post_meta( $queue, '_pdg_runs', true );
+        $runs[ $token ] = time() - 31 * DAY_IN_SECONDS;
+        update_post_meta( $queue, '_pdg_runs', $runs );
+    };
+    $age( $queue, $token );
+    $reports = get_post_meta( $queue, '_pdg_undone', true );
+    $reports[ $token ]['at'] = time() - 2 * HOUR_IN_SECONDS;
+    update_post_meta( $queue, '_pdg_undone', $reports );
+    Text_History::clean_up();
+    guard_check( 1 === guard_records( $queue ), 'F-6: an unfinished Undo is never expired.' );
+
+    $old = [];
+    foreach ( [ 1, 2 ] as $i ) {
+        $old[ $i ] = guard_queue( [ guard_product() ] );
+        guard_run( $old[ $i ] );
+        $age( $old[ $i ], guard_token( $old[ $i ] ) );
+    }
+    Text_History::clean_up( 100, 1, 1 );
+    guard_check( guard_records( $old[1] ) + guard_records( $old[2] ) >= 1, 'F-6: a pass looks at a bounded number of queues and runs.' );
+    for ( $pass = 0; $pass < 100 && guard_records( $old[1] ) + guard_records( $old[2] ); ++$pass ) {
+        Text_History::clean_up( 100, 1, 1 );
+    }
+    guard_check( 0 === guard_records( $old[1] ) + guard_records( $old[2] ), 'F-6: later passes continue where it stopped.' );
+    as_unschedule_all_actions( Text_History::CLEANUP_HOOK );
 };
 
 try {

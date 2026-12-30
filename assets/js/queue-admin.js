@@ -239,7 +239,9 @@
                 return;
             }
 
-            const $btn = $(e.currentTarget).text(pdgQueue.i18n.undoing);
+            const $btn = $(e.currentTarget);
+            const label = $btn.text();
+            $btn.text(pdgQueue.i18n.undoing);
             $('.pdg-undo-btn').prop('disabled', true);
 
             const next = function(after) {
@@ -256,6 +258,16 @@
                     success: function(response) {
                         if (response.success && response.data.next) {
                             next(response.data.next);
+                            return;
+                        }
+                        if (!response.success && response.data.code === 'pdg_run_finishing') {
+                            // Nothing was restored: say so beside the button and let them try again.
+                            $('.pdg-undo-wait').remove();
+                            $('<div class="notice notice-warning inline pdg-undo-wait"><p></p></div>')
+                                .find('p').text(response.data.message).end()
+                                .insertAfter($btn.closest('p'));
+                            $btn.text(label);
+                            $('.pdg-undo-btn').prop('disabled', false);
                             return;
                         }
                         if (!response.success) {

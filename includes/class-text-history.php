@@ -17,6 +17,7 @@ class Text_History {
     const RECORDS_META = '_pdg_history';
     const CLEANUP_HOOK = 'pdg_history_cleanup';
     const CLEANUP_GROUP = 'pdg_history';
+    const CLEANUP_CURSOR = 'pdg_history_cursor';
 
     public static function init() {
         add_action( 'before_delete_post', [ __CLASS__, 'delete_for_product' ], 10, 2 );
@@ -132,8 +133,8 @@ class Text_History {
      *
      * @param int    $limit Products to handle now.
      * @param string $after Where the previous batch stopped.
-     * @return array|\WP_Error Restored field count; fields left, failed and denied; busy products;
-     *                         and where to continue, or '' when every record has been visited.
+     * @return array|\WP_Error Fields restored now; fields left, failed, denied and stored twice; products
+     *                         busy in any batch of this pass; and where to continue, or ''.
      */
     public static function undo( $queue_id, $run_token, $limit = 50, $after = '' ) {
         if ( 'pdg_processing' === get_post_status( $queue_id ) ) {
@@ -145,9 +146,10 @@ class Text_History {
             $reports = self::reports( $queue_id );
             $report = $reports[ $run_token ] ?? [ 'restored' => 0, 'left' => [] ];
             if ( '' === $after ) {
-                $report['failed'] = $report['denied'] = [];
+                $report['failed'] = $report['denied'] = $report['duplicate'] = [];
+                $report['busy'] = 0;
             }
-            $report['at'] = time();
+            $report['unfinished'] = true; // Until no record of the run is left.
             $reports[ $run_token ] = $report;
             update_post_meta( $queue_id, '_pdg_undone', wp_slash( $reports ) );
             return self::is_undone( $queue_id, $run_token ) ? true : self::not_recorded();
@@ -155,12 +157,16 @@ class Text_History {
         if ( is_wp_error( $closed ) ) {
             return $closed;
         }
+        // Checked after closing: a worker is marked running before its own last check, so there is no gap.
+        if ( self::worker_running( $queue_id ) ) {
+            return new \WP_Error( 'pdg_run_finishing', __( 'This run is still finishing a product. Try again in a minute.', 'product-data-generator' ) );
+        }
 
         $run_key = self::run_key( $queue_id, $run_token );
         $names = self::names( $run_key, $limit + 1, $after );
         $more = count( $names ) > $limit;
         $names = array_slice( $names, 0, $limit );
-        $result = [ 'restored' => 0, 'left' => [], 'failed' => [], 'denied' => [], 'busy' => 0, 'next' => '' ];
+        $result = [ 'restored' => 0, 'left' => [], 'failed' => [], 'denied' => [], 'duplicate' => [], 'busy' => 0, 'next' => '' ];
 
         foreach ( $names as $name ) {
             $product_id = (int) substr( $name, strlen( $run_key ) );
@@ -172,7 +178,7 @@ class Text_History {
                 continue;
             }
             $result['restored'] += $done['restored'];
-            foreach ( [ 'left', 'failed', 'denied' ] as $list ) {
+            foreach ( [ 'left', 'failed', 'denied', 'duplicate' ] as $list ) {
                 $result[ $list ] = array_merge( $result[ $list ], $done[ $list ] );
             }
         }
@@ -183,18 +189,34 @@ class Text_History {
         $reports = self::reports( $queue_id );
         $report = $reports[ $run_token ];
         $report['restored'] += $result['restored'];
-        foreach ( [ 'left', 'failed', 'denied' ] as $list ) {
+        foreach ( [ 'left', 'failed', 'denied', 'duplicate' ] as $list ) {
             $report[ $list ] = array_merge( $report[ $list ] ?? [], $result[ $list ] );
         }
-        $report['at'] = time();
+        $report['busy'] = $result['busy'] = ( $report['busy'] ?? 0 ) + $result['busy'];
+        if ( '' === $result['next'] && ! self::changed_products( $queue_id, $run_token, 1 ) ) {
+            unset( $report['unfinished'] );
+        }
         $reports[ $run_token ] = $report;
         update_post_meta( $queue_id, '_pdg_undone', wp_slash( $reports ) );
         return $result;
     }
 
+    /** A product action the scheduler still counts as running; one past its failure period is dead. */
+    private static function worker_running( $queue_id ) {
+        $period = (int) apply_filters( 'action_scheduler_failure_period', 5 * MINUTE_IN_SECONDS );
+        return (bool) as_get_scheduled_actions( [
+            'hook'             => Queue\Queue_Processor::HOOK_PROCESS_PRODUCT,
+            'group'            => 'pdg_queue_' . (int) $queue_id,
+            'status'           => 'in-progress',
+            'modified'         => as_get_datetime_object( time() - $period ),
+            'modified_compare' => '>',
+            'per_page'         => 1,
+        ], 'ids' );
+    }
+
     private static function undo_product( $name, $product_id ) {
         $record = self::record( $name );
-        $result = [ 'restored' => 0, 'left' => [], 'failed' => [], 'denied' => [] ];
+        $result = [ 'restored' => 0, 'left' => [], 'failed' => [], 'denied' => [], 'duplicate' => [] ];
         $product = get_post( $product_id );
         if ( ! $product ) {
             self::delete( $name, $product_id );
@@ -212,8 +234,14 @@ class Text_History {
             }
             $live = Product_Fields::read( $product_id, $field );
             $outcome = 'changed';
+            if ( Product_Fields::is_stored_twice( $product_id, $field ) ) {
+                $untouched[] = $entry['template'];
+                $result['duplicate'][] = $item;
+                continue; // Which row to restore cannot be known. Keep the record.
+            }
             if ( empty( $entry['kept'] ) ) {
-                if ( $live['value'] === $entry['previous'] ) {
+                // For SEO fields, absent and present but empty are different states.
+                if ( $live['value'] === $entry['previous'] && ( in_array( $field, Product_Fields::COLUMNS, true ) || $live['exists'] === $entry['existed'] ) ) {
                     unset( $record['fields'][ $field ] ); // Already reads as before.
                     continue;
                 }
@@ -262,48 +290,75 @@ class Text_History {
         return $result;
     }
 
-    /** Remove expired history a batch at a time, never from a run that is active or being undone. */
-    public static function clean_up( $limit = 100 ) {
+    /**
+     * Remove expired history a batch at a time, never from a run that is active or has an unfinished
+     * Undo. Each pass looks at a few queues and runs, and the next continues where it stopped.
+     */
+    public static function clean_up( $limit = 100, $max_queues = 10, $max_runs = 50 ) {
+        global $wpdb;
         $limit = (int) $limit ?: 100;
         $cutoff = current_time( 'timestamp' ) - self::days() * DAY_IN_SECONDS;
-        $queues = get_posts( [
-            'post_type'      => 'pdg_queue',
-            'post_status'    => array_keys( get_post_stati() ),
-            'meta_key'       => '_pdg_runs',
-            'fields'         => 'ids',
-            'posts_per_page' => -1,
-        ] );
+        $cursor = get_option( self::CLEANUP_CURSOR, [] );
+        list( $from, $skip ) = is_array( $cursor ) && 2 === count( $cursor ) ? $cursor : [ 0, 0 ];
+        $queues = array_map( 'intval', $wpdb->get_col( $wpdb->prepare(
+            "SELECT DISTINCT post_id FROM {$wpdb->postmeta} WHERE meta_key = '_pdg_runs' AND post_id >= %d ORDER BY post_id LIMIT %d",
+            $from, $max_queues
+        ) ) );
         foreach ( $queues as $queue_id ) {
-            foreach ( self::runs( $queue_id ) as $token => $started ) {
+            $kept = $queue_id === (int) $from ? (int) $skip : 0;
+            foreach ( array_slice( self::runs( $queue_id ), $kept, null, true ) as $token => $started ) {
+                if ( $limit <= 0 || $max_runs-- <= 0 ) {
+                    self::continue_later( $queue_id, $kept );
+                    return;
+                }
                 if ( $started >= $cutoff
                     || ( 'pdg_processing' === get_post_status( $queue_id ) && (string) get_post_meta( $queue_id, '_pdg_run_token', true ) === (string) $token ) ) {
+                    ++$kept;
                     continue;
                 }
                 $deleted = self::in_run( $queue_id, $token, static function() use ( $queue_id, $token, $limit ) {
                     $reports = self::reports( $queue_id );
-                    if ( isset( $reports[ $token ]['at'] ) && $reports[ $token ]['at'] > time() - HOUR_IN_SECONDS ) {
-                        return 0;
+                    if ( ! empty( $reports[ $token ]['unfinished'] ) ) {
+                        return [ 0, false ];
                     }
                     $run_key = self::run_key( $queue_id, $token );
                     $names = self::names( $run_key, $limit );
                     foreach ( $names as $name ) {
                         self::delete( $name, (int) substr( $name, strlen( $run_key ) ) );
                     }
-                    if ( count( $names ) < $limit ) {
+                    $done = count( $names ) < $limit;
+                    if ( $done ) {
                         $runs = self::runs( $queue_id );
                         unset( $runs[ $token ], $reports[ $token ] );
                         update_post_meta( $queue_id, '_pdg_runs', $runs );
                         update_post_meta( $queue_id, '_pdg_undone', wp_slash( $reports ) );
                     }
-                    return count( $names );
+                    return [ count( $names ), $done ];
                 } );
-                $limit -= is_wp_error( $deleted ) ? 0 : $deleted;
-                if ( $limit <= 0 ) {
-                    as_schedule_single_action( time() + MINUTE_IN_SECONDS, self::CLEANUP_HOOK, [], self::CLEANUP_GROUP );
-                    return;
+                list( $count, $removed ) = is_wp_error( $deleted ) ? [ 0, false ] : $deleted;
+                $limit -= $count;
+                if ( ! $removed ) {
+                    ++$kept;
                 }
             }
         }
+        if ( count( $queues ) === $max_queues ) {
+            self::continue_later( end( $queues ) + 1, 0 );
+        } else {
+            delete_option( self::CLEANUP_CURSOR );
+        }
+    }
+
+    private static function continue_later( $queue_id, $skip ) {
+        update_option( self::CLEANUP_CURSOR, [ $queue_id, $skip ], false );
+        as_schedule_single_action( time() + MINUTE_IN_SECONDS, self::CLEANUP_HOOK, [], self::CLEANUP_GROUP );
+    }
+
+    public static function unschedule_cleanup() {
+        if ( function_exists( 'as_unschedule_all_actions' ) ) {
+            as_unschedule_all_actions( self::CLEANUP_HOOK );
+        }
+        delete_option( self::CLEANUP_CURSOR );
     }
 
     public static function schedule_cleanup() {

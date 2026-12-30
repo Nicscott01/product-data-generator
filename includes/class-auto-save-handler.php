@@ -156,6 +156,7 @@ class Auto_Save_Handler {
             $saved = [];
             $kept = [];
             $overtaken = false;
+            $twice = [];
             foreach ( $keys as $field => $key ) {
                 $before = Product_Fields::read( $id, $key );
                 if ( $only_empty && ! Product_Fields::is_blank( $before['value'] ) ) {
@@ -163,6 +164,10 @@ class Auto_Save_Handler {
                     continue;
                 }
                 if ( ! isset( $value[ $field ] ) ) {
+                    continue;
+                }
+                if ( Product_Fields::is_stored_twice( $id, $key ) ) {
+                    $twice[] = Product_Fields::label( $key );
                     continue;
                 }
                 $new = in_array( $key, Product_Fields::COLUMNS, true ) ? $value[ $field ] : (string) sanitize_meta( $key, $value[ $field ], 'post' );
@@ -192,6 +197,10 @@ class Auto_Save_Handler {
                     return new \WP_Error( 'pdg_undo_unrecorded', __( 'The text was saved, but Undo cannot restore it: its history could not be updated.', 'product-data-generator' ) );
                 }
                 $saved[ $field ] = $key;
+            }
+            if ( $twice ) {
+                /* translators: %s: field names */
+                return new \WP_Error( 'pdg_field_stored_twice', sprintf( __( 'Not written because it is stored more than once on this product: %s. Remove the duplicate, then run again.', 'product-data-generator' ), implode( ', ', $twice ) ) );
             }
             if ( $saved ) {
                 return $saved;

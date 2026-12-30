@@ -72,15 +72,23 @@ publishing.
 Each direct run records the previous and written text per product (options named
 `pdg-history-*`, removed with the queue or product). **Progress → Undo this run**
 restores a field only while the stored value is still what the run wrote. It lists
-separately the fields changed since (left alone), restores that failed (kept, so
-Undo can be chosen again) and products you cannot edit (kept for someone who can).
-A restored step can be generated again. Undo is not available while the queue is
-processing; once chosen, a late worker from that run saves nothing. It does not
-undo custom steps, images or status changes.
+separately the fields changed since (left alone), restores that failed, SEO fields
+stored more than once and products you cannot edit; the last three keep their
+history. A restored step can be generated again. Custom steps, images and status
+changes are not undone.
 
-History is kept for 30 days, then removed in small daily batches, never from a run
-that is processing or being undone. Change the period with the
-`product_data_generator_history_days` filter. Runs are listed 10 to a page.
+Undo is not available while the queue is processing. Choosing it closes the run,
+so no new save starts. If the scheduler still shows a product of this queue as
+running, nothing is restored and you are asked to try again in a minute. A worker
+running longer than the scheduler's failure period (5 minutes by default,
+`action_scheduler_failure_period`) is treated as dead.
+
+History is kept for 30 days (`product_data_generator_history_days`), then removed
+a few runs at a time by a daily task, which is unscheduled when the plugin is
+deactivated. It is not removed from a processing run or from one whose Undo has
+started and still has history left, however old. Runs are listed 10 to a page.
+
+A SEO field stored more than once on a product is neither written nor restored.
 
 **Queues saved by earlier releases** used a free-form query. They show **Choose
 products again** and will not preview or start until products are picked and the
