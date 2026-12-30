@@ -30,7 +30,10 @@ class Auto_Save_Handler {
     /**
      * Fire the save hook for one queue result under the run's rules.
      *
-     * @return array|\WP_Error|null What a built-in save did; null when no built-in save ran.
+     * A built-in save is checked by reading it back. Any other saver confirms with
+     * do_action( 'product_data_generator_content_saved', $template_id, $product_id ).
+     *
+     * @return array|\WP_Error|null What a built-in save did; null when another saver confirmed.
      */
     public static function run_save( $content, $template_id, $product_id, $only_empty, $history ) {
         self::$run = [
@@ -40,12 +43,29 @@ class Auto_Save_Handler {
             'template_id' => $template_id,
             'outcome'     => null,
         ];
+        $confirmed = false;
+        $confirm = self::confirmation_listener( $template_id, $product_id, $confirmed );
         try {
             do_action( 'product_data_generator_content_generated', $content, $template_id, $product_id );
+            if ( null === self::$run['outcome'] && ! $confirmed ) {
+                return new \WP_Error( 'pdg_save_unconfirmed', __( 'Nothing confirmed that this step saved its result.', 'product-data-generator' ) );
+            }
             return self::$run['outcome'];
         } finally {
+            remove_action( 'product_data_generator_content_saved', $confirm, 10 );
             self::$run = null;
         }
+    }
+
+    /** Sets $confirmed when a saver acknowledges this template and product. */
+    public static function confirmation_listener( $template_id, $product_id, &$confirmed ) {
+        $listener = static function( $saved_template, $saved_product ) use ( $template_id, $product_id, &$confirmed ) {
+            if ( $saved_template === $template_id && (int) $saved_product === (int) $product_id ) {
+                $confirmed = true;
+            }
+        };
+        add_action( 'product_data_generator_content_saved', $listener, 10, 2 );
+        return $listener;
     }
 
     /**
@@ -135,20 +155,41 @@ class Auto_Save_Handler {
         $written = self::locked( $id, static function() use ( $id, $template_id, $keys, $value, $only_empty, $history, &$kept ) {
             $saved = [];
             $kept = [];
-            foreach ( array_intersect_key( $keys, $value ) as $field => $key ) {
-                if ( $only_empty && Product_Fields::has_text( $id, $key ) ) {
+            $overtaken = false;
+            foreach ( $keys as $field => $key ) {
+                $before = Product_Fields::read( $id, $key );
+                if ( $only_empty && ! Product_Fields::is_blank( $before['value'] ) ) {
                     $kept[] = Product_Fields::label( $key );
                     continue;
                 }
-                if ( '' !== $history && ! Text_History::before_write( $history, $id, $template_id, $key ) ) {
+                if ( ! isset( $value[ $field ] ) ) {
+                    continue;
+                }
+                $new = in_array( $key, Product_Fields::COLUMNS, true ) ? $value[ $field ] : (string) sanitize_meta( $key, $value[ $field ], 'post' );
+                if ( '' !== $history ) {
+                    $prior = Text_History::before_write( $history, $id, $template_id, $key, $before, $new );
+                    if ( is_wp_error( $prior ) ) {
+                        return $prior;
+                    }
+                }
+                $outcome = Product_Fields::swap( $id, $key, $before, $new );
+                if ( 'changed' === $outcome ) {
+                    if ( '' !== $history ) {
+                        Text_History::mark_kept( $history, $id, $key );
+                    }
+                    $kept[] = Product_Fields::label( $key );
+                    $overtaken = true;
+                    continue;
+                }
+                if ( 'failed' === $outcome ) {
+                    if ( '' !== $history ) {
+                        Text_History::forget( $history, $id, $prior );
+                    }
                     return self::write_failed();
                 }
-                $result = self::store( $id, $key, $value[ $field ] );
-                if ( '' !== $history ) {
-                    Text_History::after_write( $history, $id, $key );
-                }
-                if ( is_wp_error( $result ) ) {
-                    return $result;
+                $stored = Product_Fields::read( $id, $key )['value'];
+                if ( '' !== $history && $stored !== $new && ! Text_History::written( $history, $id, $key, $stored ) ) {
+                    return new \WP_Error( 'pdg_undo_unrecorded', __( 'The text was saved, but Undo cannot restore it: its history could not be updated.', 'product-data-generator' ) );
                 }
                 $saved[ $field ] = $key;
             }
@@ -157,12 +198,12 @@ class Auto_Save_Handler {
             }
             // A skip only when every field has text: an answer that left an empty one unfilled failed.
             foreach ( $keys as $key ) {
-                if ( $kept && ! Product_Fields::has_text( $id, $key ) ) {
+                if ( $kept && ! $overtaken && ! Product_Fields::has_text( $id, $key ) ) {
                     return self::nothing_to_save();
                 }
             }
             return $kept
-                ? new \WP_Error( 'pdg_text_kept', __( 'Kept the existing text.', 'product-data-generator' ) )
+                ? new \WP_Error( 'pdg_text_kept', __( 'Kept the existing text.', 'product-data-generator' ), [ 'kept' => $kept ] )
                 : self::nothing_to_save();
         } );
 
@@ -174,35 +215,18 @@ class Auto_Save_Handler {
 
     /** Run under the same lock draft approval takes; wait a moment for another save to finish. */
     public static function locked( $product_id, callable $callback ) {
+        return self::locked_key( 'product_' . $product_id, $callback );
+    }
+
+    public static function locked_key( $key, callable $callback ) {
         for ( $attempt = 0; $attempt < 25; ++$attempt ) {
-            $result = Draft_Store::locked( [ 'product_' . $product_id ], $callback );
+            $result = Draft_Store::locked( [ $key ], $callback );
             if ( ! is_wp_error( $result ) || 'pdg_draft_busy' !== $result->get_error_code() ) {
                 break;
             }
             usleep( 200000 );
         }
         return $result;
-    }
-
-    /**
-     * Change one column or meta value of a product. Saving through the WooCommerce object would
-     * also rewrite the other description from whatever was loaded earlier.
-     */
-    private static function store( $product_id, $key, $value ) {
-        $before = Product_Fields::read( $product_id, $key )['value'];
-        if ( in_array( $key, Product_Fields::COLUMNS, true ) ) {
-            $result = Product_Fields::update_post( $product_id, [ $key => $value ] );
-            if ( is_wp_error( $result ) || ! $result
-                || ( $before !== $value && Product_Fields::read( $product_id, $key )['value'] === $before ) ) {
-                return self::write_failed();
-            }
-            return true;
-        }
-        // False also means "unchanged", so it is a failure only if a change was wanted.
-        if ( false === update_post_meta( $product_id, $key, wp_slash( $value ) ) && $before !== $value ) {
-            return self::write_failed();
-        }
-        return true;
     }
 
     private static function write_failed() {

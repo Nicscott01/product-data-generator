@@ -55,6 +55,8 @@ wp --path=/private/tmp/pdg-wp71-compat/wordpress eval-file tests/bulk.php
 ```
 
 `bulk.php` covers empty-only queue writes, Undo, SEO failures and queue status.
+`guards.php` (run like `retries.php`, with `PDG_TEST_MODE=success`) covers failed and
+interleaved writes, stale confirmations, custom-save confirmation and history cleanup.
 
 `products.php` covers the queue product fields, queues saved before them, Generate
 and Apply, HTML cleaning and product permissions. `wordpress.php` needs WordPress

@@ -48,20 +48,39 @@ Without draft review, a queue fills **only empty fields**: description, short
 description and each SEO field. This also applies to queues saved by earlier
 releases. A field holding nothing but empty paragraphs, line breaks or spaces
 counts as empty. Emptiness is checked again just before writing, so text added
-while the model was answering stays. A product with nothing to fill does not use
-up a limit, and a product whose steps were all skipped is not published. The
+while the model was answering stays. Each write changes only its own field, and
+only if the stored value is still the one checked; if someone saved in between, the
+field is kept. A product with nothing to fill does not use
+up a limit (unless data fetch or image replacement is on, which still run for it), and a product whose steps were all skipped is not published. The
 results name the products and fields that kept their text.
 
 Tick **Replace existing text** under Generation Settings to overwrite instead.
+
+Start sends what the confirmation showed. If the settings or the counted work have
+changed since, nothing starts and the summary is refreshed.
+
+## What counts as done
+
+A built-in field is read back after writing; if it was not stored, the item fails.
+A custom step succeeds only when its saver confirms the save
+([EXTENDING.md](../EXTENDING.md#confirming-a-custom-save)). Failed items use the
+normal retry limit, are not recorded as generated and do not count toward
+publishing.
 
 ## Undo
 
 Each direct run records the previous and written text per product (options named
 `pdg-history-*`, removed with the queue or product). **Progress → Undo this run**
-restores a field only where the live text is still what the run wrote, and lists
-the fields it left alone. An undone step can be generated again. Undo is not
-available while the queue is processing, and does not undo custom steps, images
-or status changes.
+restores a field only while the stored value is still what the run wrote. It lists
+separately the fields changed since (left alone), restores that failed (kept, so
+Undo can be chosen again) and products you cannot edit (kept for someone who can).
+A restored step can be generated again. Undo is not available while the queue is
+processing; once chosen, a late worker from that run saves nothing. It does not
+undo custom steps, images or status changes.
+
+History is kept for 30 days, then removed in small daily batches, never from a run
+that is processing or being undone. Change the period with the
+`product_data_generator_history_days` filter. Runs are listed 10 to a page.
 
 **Queues saved by earlier releases** used a free-form query. They show **Choose
 products again** and will not preview or start until products are picked and the

@@ -304,13 +304,17 @@ class Admin_UI {
                 ] );
             }
 
-            // Fire action hook for custom handling; a saver throws to report failure.
+            // Fire action hook for custom handling; a saver throws to report failure, or confirms the save.
+            $confirmed = false;
+            Auto_Save_Handler::confirmation_listener( $template_id, $product_id, $confirmed );
             try {
                 do_action( 'product_data_generator_content_generated', $result, $template_id, $product_id );
             } catch ( \Throwable $e ) {
                 throw new \Exception( $e->getMessage(), 0, $e );
             }
-            Auto_Save_Handler::record_generated( $product_id, $template_id );
+            if ( $confirmed || Auto_Save_Handler::is_built_in( $template_id ) ) {
+                Auto_Save_Handler::record_generated( $product_id, $template_id );
+            }
 
             wp_send_json_success( [
                 'content' => $result,

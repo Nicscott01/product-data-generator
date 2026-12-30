@@ -142,11 +142,13 @@
         },
 
         // Show what the run will do, counted now, before anything starts.
-        handleStart: function(e) {
+        handleStart: function(e, keepMessage) {
             e.preventDefault();
 
             const $btn = $(e.currentTarget);
-            $('#pdg-start-message').hide();
+            if (!keepMessage) {
+                $('#pdg-start-message').hide();
+            }
 
             if (this.isDirty() || $btn.data('unsaved')) {
                 this.showMessage(pdgQueue.i18n.unsaved);
@@ -172,7 +174,7 @@
                     response.data.confirm.lines.forEach(function(line) {
                         $('<li>').text(line).appendTo($list);
                     });
-                    $('#pdg-confirm-start').toggle(response.data.confirm.products > 0);
+                    $('#pdg-confirm-start').toggle(response.data.confirm.products > 0).data('fingerprint', response.data.confirm.fingerprint);
                     $('#pdg-confirm').show().trigger('focus');
                 },
                 error: function() {
@@ -206,7 +208,8 @@
                 data: {
                     action: 'pdg_start_queue',
                     nonce: pdgQueue.nonce,
-                    queue_id: $('#pdg-start-btn').data('queue-id')
+                    queue_id: $('#pdg-start-btn').data('queue-id'),
+                    fingerprint: $confirm.data('fingerprint')
                 },
                 success: function(response) {
                     if (response.success) {
@@ -215,6 +218,10 @@
                         setTimeout(function() {
                             window.location.reload();
                         }, 1500);
+                    } else if (response.data.code === 'stale_confirmation') {
+                        // Show what a Start would do now.
+                        fail(response.data.message);
+                        $('#pdg-start-btn').trigger('click', [true]);
                     } else {
                         fail(pdgQueue.i18n.startError + ': ' + (response.data.message || pdgQueue.i18n.error));
                     }
@@ -235,7 +242,7 @@
             const $btn = $(e.currentTarget).text(pdgQueue.i18n.undoing);
             $('.pdg-undo-btn').prop('disabled', true);
 
-            const next = function() {
+            const next = function(after) {
                 $.ajax({
                     url: pdgQueue.ajaxUrl,
                     type: 'POST',
@@ -243,11 +250,12 @@
                         action: 'pdg_undo_run',
                         nonce: pdgQueue.nonce,
                         queue_id: $btn.data('queue-id'),
-                        run: $btn.data('run')
+                        run: $btn.data('run'),
+                        after: after
                     },
                     success: function(response) {
-                        if (response.success && response.data.remaining > 0) {
-                            next();
+                        if (response.success && response.data.next) {
+                            next(response.data.next);
                             return;
                         }
                         if (!response.success) {
@@ -261,7 +269,7 @@
                     }
                 });
             };
-            next();
+            next(0);
         },
 
         handlePause: function(e) {

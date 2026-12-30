@@ -16,6 +16,8 @@ use ProductDataGenerator\Text_History;
 defined( 'ABSPATH' ) || exit;
 
 class Queue_Admin {
+    const RUNS_PER_PAGE = 10;
+
 
     /**
      * Initialize the queue admin
@@ -1097,11 +1099,13 @@ class Queue_Admin {
     }
 
     private static function render_undo( $post ) {
-        $undone = get_post_meta( $post->ID, '_pdg_undone', true );
-        $undone = is_array( $undone ) ? $undone : [];
+        $undone = Text_History::reports( $post->ID );
         $format = get_option( 'date_format' ) . ' ' . get_option( 'time_format' );
         $items = [];
-        foreach ( array_reverse( Queue_Processor::runs( $post->ID ), true ) as $token => $started ) {
+        $runs = array_reverse( Text_History::runs( $post->ID ), true );
+        $pages = max( 1, (int) ceil( count( $runs ) / self::RUNS_PER_PAGE ) );
+        $page = max( 1, min( $pages, isset( $_GET['pdg_runs_page'] ) ? (int) $_GET['pdg_runs_page'] : 1 ) );
+        foreach ( array_slice( $runs, ( $page - 1 ) * self::RUNS_PER_PAGE, self::RUNS_PER_PAGE, true ) as $token => $started ) {
             $changed = Text_History::changed_products( $post->ID, $token );
             $report = $undone[ $token ] ?? null;
             if ( ! $changed && ! $report ) {
@@ -1111,7 +1115,9 @@ class Queue_Admin {
             $item = '<p><strong>' . esc_html( sprintf( __( 'Run of %1$s', 'product-data-generator' ), date_i18n( $format, $started ) ) ) . '</strong> ';
             if ( $changed ) {
                 /* translators: %d: number of products */
-                $item .= esc_html( sprintf( _n( 'changed %d product.', 'changed %d products.', $changed, 'product-data-generator' ), $changed ) );
+                $item .= esc_html( $changed >= 500
+                    ? __( 'changed 500 or more products.', 'product-data-generator' )
+                    : sprintf( _n( 'changed %d product.', 'changed %d products.', $changed, 'product-data-generator' ), $changed ) );
                 if ( 'pdg_processing' !== $post->post_status ) {
                     $item .= ' <button type="button" class="button pdg-undo-btn" data-queue-id="' . esc_attr( $post->ID ) . '" data-run="' . esc_attr( $token ) . '">' . esc_html__( 'Undo this run', 'product-data-generator' ) . '</button>';
                 }
@@ -1120,18 +1126,38 @@ class Queue_Admin {
             if ( $report ) {
                 /* translators: %d: number of fields */
                 $item .= '<p>' . esc_html( sprintf( _n( 'Undo restored %d field.', 'Undo restored %d fields.', $report['restored'], 'product-data-generator' ), $report['restored'] ) ) . '</p>';
-                if ( $report['left'] ) {
-                    $item .= '<p>' . esc_html__( 'Left alone because they were changed after the run, or you cannot edit them:', 'product-data-generator' ) . '</p><ul class="ul-disc">';
-                    foreach ( $report['left'] as $left ) {
-                        $item .= '<li>' . self::product_link( $left['product_id'] ) . ': ' . esc_html( $left['field'] ) . '</li>';
+                $lists = [
+                    'left'   => __( 'Left alone because they were changed after the run:', 'product-data-generator' ),
+                    'failed' => __( 'Could not be restored. Choose Undo this run to try again:', 'product-data-generator' ),
+                    'denied' => __( 'Not restored because you cannot edit these products. Their history is kept:', 'product-data-generator' ),
+                ];
+                foreach ( $lists as $key => $heading ) {
+                    if ( empty( $report[ $key ] ) ) {
+                        continue;
+                    }
+                    $item .= '<p>' . esc_html( $heading ) . '</p><ul class="ul-disc">';
+                    foreach ( $report[ $key ] as $row ) {
+                        $item .= '<li>' . self::product_link( $row['product_id'] ) . ': ' . esc_html( $row['field'] ) . '</li>';
                     }
                     $item .= '</ul>';
                 }
             }
             $items[] = $item;
         }
+        if ( $pages > 1 ) {
+            $links = [];
+            if ( $page > 1 ) {
+                $links[] = '<a href="' . esc_url( add_query_arg( 'pdg_runs_page', $page - 1 ) ) . '">' . esc_html__( 'Newer runs', 'product-data-generator' ) . '</a>';
+            }
+            if ( $page < $pages ) {
+                $links[] = '<a href="' . esc_url( add_query_arg( 'pdg_runs_page', $page + 1 ) ) . '">' . esc_html__( 'Older runs', 'product-data-generator' ) . '</a>';
+            }
+            $items[] = '<p>' . implode( ' | ', $links ) . '</p>';
+        }
         if ( $items ) {
-            echo '<div class="pdg-undo"><h3>' . esc_html__( 'Undo', 'product-data-generator' ) . '</h3><p class="description">' . esc_html__( 'Restores descriptions, short descriptions and SEO fields that nobody has edited since the run. Custom steps, images and status changes are not undone.', 'product-data-generator' ) . '</p>' . implode( '', $items ) . '</div>';
+            /* translators: %d: number of days */
+            $kept_for = sprintf( _n( 'Undo history is kept for %d day.', 'Undo history is kept for %d days.', Text_History::days(), 'product-data-generator' ), Text_History::days() );
+            echo '<div class="pdg-undo"><h3>' . esc_html__( 'Undo', 'product-data-generator' ) . '</h3><p class="description">' . esc_html__( 'Restores descriptions, short descriptions and SEO fields that nobody has edited since the run. Custom steps, images and status changes are not undone.', 'product-data-generator' ) . ' ' . esc_html( $kept_for ) . '</p>' . implode( '', $items ) . '</div>';
         }
     }
 
@@ -1144,27 +1170,20 @@ class Queue_Admin {
         $queue_id = isset( $_POST['queue_id'] ) ? intval( $_POST['queue_id'] ) : 0;
         $token = isset( $_POST['run'] ) ? sanitize_text_field( wp_unslash( $_POST['run'] ) ) : '';
 
-        if ( ! current_user_can( 'manage_woocommerce' ) || 'pdg_queue' !== get_post_type( $queue_id ) || ! isset( Queue_Processor::runs( $queue_id )[ $token ] ) ) {
+        if ( ! current_user_can( 'manage_woocommerce' ) || 'pdg_queue' !== get_post_type( $queue_id ) || ! isset( Text_History::runs( $queue_id )[ $token ] ) ) {
             wp_send_json_error( [ 'message' => __( 'Invalid queue or permissions.', 'product-data-generator' ) ] );
         }
 
-        $result = Text_History::undo( $queue_id, $token );
+        $after = isset( $_POST['after'] ) ? (string) absint( $_POST['after'] ) : '0';
+        $result = Text_History::undo( $queue_id, $token, 50, '0' === $after ? '' : $after );
         if ( is_wp_error( $result ) ) {
             wp_send_json_error( [ 'message' => $result->get_error_message() ] );
         }
 
-        $undone = get_post_meta( $queue_id, '_pdg_undone', true );
-        $undone = is_array( $undone ) ? $undone : [];
-        $report = $undone[ $token ] ?? [ 'restored' => 0, 'left' => [] ];
-        $report['restored'] += $result['restored'];
-        $report['left'] = array_merge( $report['left'], $result['left'] );
-        $undone[ $token ] = $report;
-        update_post_meta( $queue_id, '_pdg_undone', wp_slash( $undone ) );
-
-        if ( $result['busy'] && ! $result['remaining'] ) {
+        if ( $result['busy'] && '' === $result['next'] ) {
             wp_send_json_error( [ 'message' => __( 'Some products were being saved. Choose Undo again to finish.', 'product-data-generator' ) ] );
         }
-        wp_send_json_success( [ 'remaining' => $result['remaining'] ] );
+        wp_send_json_success( [ 'next' => $result['next'] ] );
     }
 
     /**
@@ -1306,10 +1325,11 @@ class Queue_Admin {
             ] );
         }
 
-        $result = Queue_Processor::start_queue( $queue_id );
+        $fingerprint = isset( $_POST['fingerprint'] ) ? sanitize_text_field( wp_unslash( $_POST['fingerprint'] ) ) : '';
+        $result = Queue_Processor::start_queue( $queue_id, $fingerprint );
 
         if ( is_wp_error( $result ) ) {
-            wp_send_json_error( [ 'message' => $result->get_error_message() ] );
+            wp_send_json_error( [ 'message' => $result->get_error_message(), 'code' => $result->get_error_code() ] );
         }
 
         wp_send_json_success( [ 

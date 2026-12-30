@@ -100,10 +100,12 @@ class Queue_Processor {
         $draft_mode = Settings::is_draft_mode();
         $rules = self::rules( $queue_id );
         $kept = [];
+        $selection = [];
         $confirm = [ 'products' => 0, 'fill_fields' => 0, 'kept_fields' => 0, 'kept_products' => 0, 'replace_fields' => 0, 'custom_steps' => 0, 'drafts' => 0 ];
 
         foreach ( self::select_products( $query_args, $enabled_templates, $draft_mode, $rules, $found_products, $held, $kept ) as $product_id => $product_generations ) {
             self::count_fields( $confirm, $product_id, $product_generations, $draft_mode, $rules );
+            $selection[ $product_id ] = $product_generations;
             $total_generations += count( $product_generations );
 
             // Add to preview
@@ -137,7 +139,10 @@ class Queue_Processor {
             'total_generations'  => $total_generations,
             'preview_products'   => $preview_products,
             'generated_at'       => current_time( 'timestamp' ),
-            'confirm'            => $confirm + [ 'lines' => self::confirmation( $queue_id, $confirm, $draft_mode, $rules ) ],
+            'confirm'            => $confirm + [
+                'lines'       => self::confirmation( $queue_id, $confirm, $draft_mode, $rules ),
+                'fingerprint' => self::fingerprint( $queue_id, $rules, $draft_mode, $confirm, $selection ),
+            ],
         ];
 
         update_post_meta( $queue_id, '_pdg_preview_cache', $preview_data );
@@ -149,9 +154,10 @@ class Queue_Processor {
      * Start queue processing
      *
      * @param int $queue_id Queue post ID
+     * @param string|null $confirmed Fingerprint of the confirmation shown; null when nobody was shown one.
      * @return true|\WP_Error True on success, WP_Error on failure
      */
-    public static function start_queue( $queue_id ) {
+    public static function start_queue( $queue_id, $confirmed = null ) {
         $queue = get_post( $queue_id );
         
         if ( ! $queue || $queue->post_type !== 'pdg_queue' ) {
@@ -203,13 +209,28 @@ class Queue_Processor {
         $found_products = false;
         $rules = self::rules( $queue_id );
         $kept = [];
+        $selection = [];
+        $confirm = [ 'products' => 0, 'fill_fields' => 0, 'kept_fields' => 0, 'kept_products' => 0, 'replace_fields' => 0, 'custom_steps' => 0, 'drafts' => 0 ];
 
         foreach ( self::select_products( $query_args, $enabled_templates, $draft_mode, $rules, $found_products, $held, $kept ) as $product_id => $work ) {
+            self::count_fields( $confirm, $product_id, $work, $draft_mode, $rules );
+            $selection[ $product_id ] = $work;
             foreach ( $work as $template_id ) {
                 $work_items[] = [
                     'product_id'  => $product_id,
                     'template_id' => $template_id,
                 ];
+            }
+        }
+
+        if ( null !== $confirmed ) {
+            foreach ( $kept as $fields ) {
+                $confirm['kept_fields'] += count( $fields );
+                ++$confirm['kept_products'];
+            }
+            $confirm['held'] = $held;
+            if ( $confirmed !== self::fingerprint( $queue_id, $rules, $draft_mode, $confirm, $selection ) ) {
+                return new \WP_Error( 'stale_confirmation', __( 'The queue or its products changed. Check the new summary, then start.', 'product-data-generator' ) );
             }
         }
 
@@ -246,12 +267,6 @@ class Queue_Processor {
         update_post_meta( $queue_id, '_pdg_results', [] );
         update_post_meta( $queue_id, '_pdg_kept', $kept );
         update_post_meta( $queue_id, '_pdg_run_replace', ! $rules['only_empty'] );
-        if ( ! $draft_mode ) {
-            $runs = self::runs( $queue_id );
-            $runs[ $run_token ] = current_time( 'timestamp' );
-            update_post_meta( $queue_id, '_pdg_runs', $runs );
-        }
-
         if ( function_exists( 'as_unschedule_all_actions' ) ) {
             as_unschedule_all_actions(
                 self::HOOK_RECONCILE_QUEUE,
@@ -299,6 +314,15 @@ class Queue_Processor {
         }
     }
 
+    /** Everything a confirmation was built from: the saved settings and the counted work. */
+    private static function fingerprint( $queue_id, array $rules, $draft_mode, array $confirm, array $selection ) {
+        $settings = [];
+        foreach ( [ '_pdg_template_config', '_pdg_task_options', '_pdg_post_actions', '_pdg_product_picks' ] as $key ) {
+            $settings[] = get_post_meta( $queue_id, $key, true );
+        }
+        return md5( wp_json_encode( [ $settings, $rules, (bool) $draft_mode, $confirm, $selection ] ) );
+    }
+
     /** Read past ineligible products without loading the entire ordered candidate set. */
     private static function candidate_products( array $args, $cap ) {
         $args['fields'] = 'ids';
@@ -343,6 +367,8 @@ class Queue_Processor {
         return [
             'only_empty' => ! get_post_meta( $queue_id, '_pdg_replace_text', true ),
             'generate'   => ! is_array( $tasks ) || ! empty( $tasks['generate_content'] ),
+            // Tasks that run whether or not a text field needs writing; same default as the worker.
+            'other'      => ! is_array( $tasks ) || ! empty( $tasks['fetch_data'] ) || ! empty( $tasks['replace_image'] ),
         ];
     }
 
@@ -358,7 +384,7 @@ class Queue_Processor {
     }
 
     private static function has_something_to_do( $product_id, array $work, array $rules ) {
-        if ( ! $rules['only_empty'] || ! $rules['generate'] ) {
+        if ( ! $rules['only_empty'] || ! $rules['generate'] || $rules['other'] ) {
             return (bool) $work;
         }
         foreach ( $work as $template_id ) {
@@ -462,12 +488,6 @@ class Queue_Processor {
         }
         $lines[] = __( 'Undo restores descriptions, short descriptions and SEO fields that nobody has edited since. It does not undo custom steps, images or status changes.', 'product-data-generator' );
         return $lines;
-    }
-
-    /** Past direct runs of a queue: run token => start time. */
-    public static function runs( $queue_id ) {
-        $runs = get_post_meta( $queue_id, '_pdg_runs', true );
-        return is_array( $runs ) ? $runs : [];
     }
 
     private static function unfinished_work( $product_id, array $templates, $draft_mode ) {
@@ -793,13 +813,18 @@ class Queue_Processor {
                 return;
             }
 
-            // Built-in fields are saved by the handler on this hook; custom savers throw to report failure.
+            // A run that has been undone takes nothing more, from any saver.
+            if ( Text_History::is_undone( $queue_id, $run_token ) ) {
+                return;
+            }
+
+            // Built-in fields are saved by the handler on this hook; other savers confirm, or throw.
             $outcome = Auto_Save_Handler::run_save( $result, $template_id, $product_id, $only_empty, Text_History::run_key( $queue_id, $run_token ) );
 
             if ( is_wp_error( $outcome ) ) {
                 if ( 'pdg_text_kept' === $outcome->get_error_code() ) {
-                    self::log_kept( $queue_id, $product_id, $template_id, self::kept_fields( $product_id, [ $template_id ] ) );
-                } else {
+                    self::log_kept( $queue_id, $product_id, $template_id, $outcome->get_error_data()['kept'] );
+                } elseif ( 'pdg_run_undone' !== $outcome->get_error_code() ) {
                     self::log_result( $queue_id, $product_id, $template_id, false, $outcome->get_error_message() );
                 }
                 return;
