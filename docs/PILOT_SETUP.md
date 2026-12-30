@@ -86,7 +86,9 @@ to any source text it supplies.
 1. Press **Preview Queue** and check the product list and counts.
 2. Press **Start Queue**. The summary should say it prepares drafts for review and
    that no product changes until someone approves a draft. If it does not, press
-   **Cancel** and check step 3. Then press **Start now**.
+   **Cancel** and check step 3. Then press **Start now**. The count there is of
+   requests: each SEO request makes three drafts, so 100 products with the three
+   templates make 500 drafts.
 3. Watch **Progress**. Background work depends on WP-Cron, and requests run one
    at a time, at least five seconds apart, so the 300 requests for 100 products take 25 minutes or more.
    On a quiet staging site, run this in a shell on the server until Progress
@@ -114,13 +116,18 @@ A draft becomes stale if its live field changes first; regenerate it.
 
 - **Undo this run** works only for runs made with draft review **off**. It does
   not undo approved drafts.
-- To take back approvals, restore from the export. Copy the CSV, then in the copy
-  keep only the rows for the products to restore and only these columns: **ID**,
-  **Description**, **Short description**, and the SEO columns (`Meta: rank_math_…`
-  or `Meta: _yoast_wpseo_…`). Keeping other columns would also roll back prices,
-  stock and other changes made since the export.
-- In **Products → All Products → Import**, choose the copy, tick **Update existing
-  products**, and check the column mapping before running it.
+- To take back approvals, restore from the export **one field at a time**. An
+  import overwrites every column it contains, including staff edits made since.
+  1. List what was approved with `GET /drafts?status=approved`. For each draft,
+     compare `live_text` with `draft_text`. If they differ, someone has changed the
+     field since approval: leave that product out, or fix it by hand.
+  2. For one field, copy the CSV and keep only two columns, **ID** and that field
+     (**Description**, **Short description**, or one `Meta: rank_math_…` or
+     `Meta: _yoast_wpseo_…` column). Keep only the rows for products where that
+     field was approved, is unchanged since, and should be restored.
+  3. In **Products → All Products → Import**, choose the copy, tick **Update
+     existing products**, and check the column mapping before running it.
+  4. Repeat for each other field.
 - Check a restored product. An empty cell clears the field. An SEO field that was
   empty on every product has no column in the export, so the importer leaves it as
   it is now: clear it by hand. Alt text is not restored.

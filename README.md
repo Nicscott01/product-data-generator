@@ -104,7 +104,9 @@ See the [REST contract and staging walkthrough](docs/MATCHER_INTEGRATION.md).
 
 ## Quick Usage
 
-These PHP examples assume draft review is disabled. See the [draft configuration example](EXTENDING.md#matcher-integration) when review is enabled.
+These PHP examples assume draft review is disabled. With it enabled, the helpers
+and the REST generate route save drafts and return `draft_mode` and `drafts`
+instead of `content`. See the [draft configuration example](EXTENDING.md#matcher-integration) when review is enabled.
 
 ### Basic Example
 
@@ -171,9 +173,9 @@ Creates concise, impactful product summaries.
 ### Product SEO (`product_seo`)
 Generates search metadata: SEO meta title, meta description and focus keyword.
 The product box, queues and draft review save these into Rank Math or Yoast
-(Rank Math wins if both are active). Calling this template from PHP or the REST
-generate route returns page copy (300-500 words) instead, which is not saved to a
-product field.
+(Rank Math wins if both are active). With draft review off, calling this template from PHP or
+the REST generate route returns page copy (300-500 words) instead, which is not
+saved to a product field. With it on, those calls save the three metadata drafts.
 
 ### Product Image Alt Text (`product_image_alt`)
 
@@ -255,7 +257,7 @@ class My_Template extends ProductDataGenerator\Template {
 
 // Register it
 add_action( 'product_data_generator_register_templates', function() {
-    ProductDataGenerator\Template_Registry::register( new My_Template() );
+    ProductDataGenerator\Template_Registry::register( new My_Template( 'my_template', 'My Template' ) );
 });
 ```
 
