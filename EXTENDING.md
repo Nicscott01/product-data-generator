@@ -331,6 +331,9 @@ add_action( 'product_data_generator_content_generated', function( $content, $tem
         wp_set_object_terms( $product_id, array( $genre_term_id ), 'product_cat', true );
     }
 
+    // Tell the queue the result was saved
+    do_action( 'product_data_generator_content_saved', $template_id, $product_id );
+
     // Log the result
     error_log( sprintf(
         'Genre detected for product #%d: %s (Confidence: %s)',
@@ -438,6 +441,7 @@ class Plugin {
                 } else {
                     wp_set_object_terms( $product_id, array( $term->term_id ), 'product_cat', true );
                 }
+                do_action( 'product_data_generator_content_saved', $template_id, $product_id );
             }
         }
     }
@@ -493,6 +497,27 @@ and write these fields:
 - `product_short_description` → Short description field
 - `product_seo` → Rank Math or Yoast SEO fields when the response contains SEO JSON
 
+A queue writes only empty fields unless it is set to replace existing text. A
+save it triggers, including `Auto_Save_Handler` running for another built-in
+template from your own saver, follows the same rule.
+
+### Confirming a custom save
+
+**Changed contract:** a custom saver must now confirm each save. Call this after
+the value is stored:
+
+```php
+do_action( 'product_data_generator_content_saved', $template_id, $product_id );
+```
+
+In a queue run, a custom step that nobody confirms (no saver, or one that returns
+without saving) is a failed item: it counts toward the retry limit, is not recorded
+as generated and does not count toward publishing. Throwing from the
+`product_data_generator_content_generated` callback also fails the item, with your
+message. The editor's **Generate** button records an unconfirmed custom step as not
+generated. Built-in fields are read back instead and need nothing. Queue Undo does
+not cover what custom savers write.
+
 With draft review enabled, the metabox saves reviewable fields as drafts and
 displays their generation status. Approve them through the Matcher API.
 
@@ -525,6 +550,8 @@ add_action( 'product_data_generator_content_generated', function( $content, $tem
             wp_set_object_terms( $product_id, array( $term->term_id ), 'product_cat', true );
         }
     }
+
+    do_action( 'product_data_generator_content_saved', $template_id, $product_id );
 }, 10, 3 );
 ```
 

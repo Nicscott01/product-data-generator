@@ -46,3 +46,4 @@ if ( ! function_exists( 'wp_ai_client_prompt' ) ) {
 }
 
 require_once( __DIR__ . '/init.php' );
+register_deactivation_hook( __FILE__, [ \ProductDataGenerator\Text_History::class, 'unschedule_cleanup' ] );

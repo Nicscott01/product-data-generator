@@ -42,6 +42,54 @@ A queue with no field filled in picks no products.
 Preview and Start use the saved fields. With a limit, both look past products with
 no work due until they fill it or reach the end.
 
+## Existing text is kept
+
+Without draft review, a queue fills **only empty fields**: description, short
+description and each SEO field. This also applies to queues saved by earlier
+releases. A field holding nothing but empty paragraphs, line breaks or spaces
+counts as empty. Emptiness is checked again just before writing, so text added
+while the model was answering stays. Each write changes only its own field, and
+only if the stored value is still the one checked; if someone saved in between, the
+field is kept. A product with nothing to fill does not use
+up a limit (unless data fetch or image replacement is on, which still run for it), and a product whose steps were all skipped is not published. The
+results name the products and fields that kept their text.
+
+Tick **Replace existing text** under Generation Settings to overwrite instead.
+
+Start sends what the confirmation showed. If the settings or the counted work have
+changed since, nothing starts and the summary is refreshed.
+
+## What counts as done
+
+A built-in field is read back after writing; if it was not stored, the item fails.
+A custom step succeeds only when its saver confirms the save
+([EXTENDING.md](../EXTENDING.md#confirming-a-custom-save)). Failed items use the
+normal retry limit, are not recorded as generated and do not count toward
+publishing.
+
+## Undo
+
+Each direct run records the previous and written text per product (options named
+`pdg-history-*`, removed with the queue or product). **Progress → Undo this run**
+restores a field only while the stored value is still what the run wrote. It lists
+separately the fields changed since (left alone), restores that failed, SEO fields
+stored more than once and products you cannot edit; the last three keep their
+history. A restored step can be generated again. Custom steps, images and status
+changes are not undone.
+
+Undo is not available while the queue is processing. Choosing it closes the run,
+so no new save starts. If the scheduler still shows a product of this queue as
+running, nothing is restored and you are asked to try again in a minute. A worker
+running longer than the scheduler's failure period (5 minutes by default,
+`action_scheduler_failure_period`) is treated as dead.
+
+History is kept for 30 days (`product_data_generator_history_days`), then removed
+a few runs at a time by a daily task, which is unscheduled when the plugin is
+deactivated. It is not removed from a processing run or from one whose Undo has
+started and still has history left, however old. Runs are listed 10 to a page.
+
+A SEO field stored more than once on a product is neither written nor restored.
+
 **Queues saved by earlier releases** used a free-form query. They show **Choose
 products again** and will not preview or start until products are picked and the
 queue is updated. A schedule can still exist for it, but each run refuses to start. The old text is shown read-only and kept.
@@ -66,13 +114,18 @@ In the **Generation Settings** metabox:
 
 ### Preview & Start
 
+The queue must be saved first. **Start Queue** shows how many products it works
+on, how many fields it fills and how many keep their text, then asks you to
+confirm. A running queue keeps running if you click Update, and its settings are
+not saved until it finishes or is paused.
+
 1. Click **Preview Queue** to see:
    - Number of products matched
    - Number of templates selected
    - Total generations to be performed (accounting for skip logic)
    - First 10 products with their templates
 
-2. Click **Start Queue** to begin processing
+2. Click **Start Queue**, check the counts, then **Start now**
 
 ## How It Works
 
@@ -124,13 +177,13 @@ Result:
 3. **Product Processing**:
    - Fetches product and template
    - Checks skip logic (again, in case product changed)
-   - Generates content via AI Client
-   - Updates `_pdg_generations` meta
-   - Logs success/failure
-   - Fires hooks for custom handling
+   - Generates content via AI Client (the SEO step asks for JSON)
+   - Fires `product_data_generator_content_generated`, which saves built-in fields and runs custom savers
+   - Updates `_pdg_generations` meta, only if saving succeeded
+   - Logs success, skip or failure. A save that writes nothing, or a saver that throws, is a failure
 
 4. **Completion**:
-   - Sets status to `pdg_completed`
+   - Sets status to `pdg_completed`, or `pdg_failed` if anything failed
    - Records completion timestamp
    - Fires completion hooks
 
@@ -145,10 +198,10 @@ Result:
 ## Progress Tracking
 
 View real-time progress in the **Progress** metabox:
-- Total, completed, failed, remaining counts
-- Visual progress bar
+- Completed, failed, skipped and remaining counts; failures are never counted as completed
+- A bar with failures in red, also in the queue list ("2 of 2 failed")
 - Currently processing product
-- Percentage complete
+- Failed steps with reasons, and fields that kept their text
 
 ## Results
 
@@ -163,13 +216,14 @@ Results are stored in `_pdg_results` meta field:
     'skipped' => false,
     'message' => 'Generated successfully',
     'timestamp' => 1702123456,
+    // 'kept' => [ 'Description' ], only when existing text was left.
   ],
 ]
 ```
 
 **Note:** Results must be manually deleted. To reprocess a queue:
 1. Edit the queue
-2. Click **Start Queue** again
+2. Click **Start Queue** again and confirm
 
 ## Retries and "Needs attention"
 

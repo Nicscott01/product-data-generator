@@ -32,6 +32,8 @@ function pdg_new_queue( $product_id, $templates ) {
         $config[ $template ] = [ 'enabled' => true, 'skip_if_generated' => false, 'temperature' => 4 ];
     }
     update_post_meta( $id, '_pdg_template_config', $config );
+    // The fixture product already has text; bulk.php covers leaving it alone.
+    update_post_meta( $id, '_pdg_replace_text', 1 );
     update_post_meta( $id, '_pdg_task_options', [ 'fetch_data' => false, 'replace_image' => false, 'generate_content' => true ] );
     $GLOBALS['pdg_test_queues'][] = $id;
     return $id;

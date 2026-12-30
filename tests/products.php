@@ -44,6 +44,8 @@ function pick_save( $queue_id, array $post ) {
         'pdg_queue_nonce'           => wp_create_nonce( 'pdg_queue_meta' ),
         'pdg_templates'             => [ 'product_description' => [ 'enabled' => '1' ] ],
         'pdg_task_generate_content' => '1',
+        // These fixtures already have text; bulk.php covers leaving it alone.
+        'pdg_replace_text'          => '1',
     ] );
     Queue_Admin::save_queue_meta( $queue_id, get_post( $queue_id ) );
     $_POST = [];

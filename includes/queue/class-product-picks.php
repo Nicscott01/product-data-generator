@@ -100,6 +100,10 @@ class Product_Picks {
                 $valid = '' === $value || 0 === $value || $positive( $value ); // 0 is how "no limit" is stored.
             } else {
                 $valid = is_scalar( $value ) && wp_check_invalid_utf8( (string) $value ) === (string) $value;
+                // Trimming a name of only spaces away would widen the picks.
+                if ( $valid && 'meta_key' === $key && '' !== (string) $value && '' === trim( (string) $value ) ) {
+                    $valid = false;
+                }
             }
             if ( ! $valid ) {
                 $invalid[] = $labels[ $key ];

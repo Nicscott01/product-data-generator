@@ -11,6 +11,7 @@ A powerful WooCommerce plugin that uses AI to automatically generate product des
 - 🔌 **Developer-Friendly** - Comprehensive hooks, filters, and extension points
 - 📦 **Preset Configurations** - Pre-configured settings for common use cases
 - 💾 **Auto-Save** - Optionally save generated content automatically
+- ↩️ **Safe bulk runs** - Queues fill only empty fields, unless told to replace, and can be undone ([details](docs/QUEUE_SYSTEM.md#existing-text-is-kept))
 - **Draft Review** - Review generated descriptions, SEO metadata, and image alt text before publishing
 - 🎯 **Context-Aware** - Provide custom context for better, more targeted content
 

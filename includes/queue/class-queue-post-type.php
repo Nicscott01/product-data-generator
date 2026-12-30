@@ -17,6 +17,7 @@ class Queue_Post_Type {
     public static function init() {
         self::register_post_type();
         self::register_post_statuses();
+        add_filter( 'wp_insert_post_data', [ __CLASS__, 'keep_run_status' ], 10, 2 );
         add_filter( 'display_post_states', [ __CLASS__, 'display_post_states' ], 10, 2 );
         add_action( 'admin_head-post.php', [ __CLASS__, 'customize_publish_box' ] );
         add_action( 'admin_head-post-new.php', [ __CLASS__, 'customize_publish_box' ] );
@@ -76,6 +77,7 @@ class Queue_Post_Type {
         register_post_status( 'pdg_processing', [
             'label'                     => _x( 'Processing', 'queue status', 'product-data-generator' ),
             'public'                    => false,
+            'protected'                 => true,
             'exclude_from_search'       => true,
             'show_in_admin_all_list'    => true,
             'show_in_admin_status_list' => true,
@@ -85,6 +87,7 @@ class Queue_Post_Type {
         register_post_status( 'pdg_completed', [
             'label'                     => _x( 'Completed', 'queue status', 'product-data-generator' ),
             'public'                    => false,
+            'protected'                 => true,
             'exclude_from_search'       => true,
             'show_in_admin_all_list'    => true,
             'show_in_admin_status_list' => true,
@@ -94,6 +97,7 @@ class Queue_Post_Type {
         register_post_status( 'pdg_failed', [
             'label'                     => _x( 'Failed', 'queue status', 'product-data-generator' ),
             'public'                    => false,
+            'protected'                 => true,
             'exclude_from_search'       => true,
             'show_in_admin_all_list'    => true,
             'show_in_admin_status_list' => true,
@@ -103,11 +107,28 @@ class Queue_Post_Type {
         register_post_status( 'pdg_paused', [
             'label'                     => _x( 'Paused', 'queue status', 'product-data-generator' ),
             'public'                    => false,
+            'protected'                 => true,
             'exclude_from_search'       => true,
             'show_in_admin_all_list'    => true,
             'show_in_admin_status_list' => true,
             'label_count'               => _n_noop( 'Paused <span class="count">(%s)</span>', 'Paused <span class="count">(%s)</span>', 'product-data-generator' ),
         ] );
+    }
+
+    /**
+     * The edit screen's Update button submits "publish", which would stop a running queue
+     * and forget how a finished one ended.
+     */
+    public static function keep_run_status( $data, $postarr ) {
+        if ( 'pdg_queue' !== $data['post_type'] || empty( $postarr['ID'] )
+            || ! in_array( $data['post_status'], [ 'publish', 'draft', 'pending', 'private', 'future' ], true ) ) {
+            return $data;
+        }
+        $current = (string) get_post_status( $postarr['ID'] );
+        if ( in_array( $current, [ 'pdg_processing', 'pdg_completed', 'pdg_failed', 'pdg_paused' ], true ) ) {
+            $data['post_status'] = $current;
+        }
+        return $data;
     }
 
     /**

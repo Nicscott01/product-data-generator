@@ -11,10 +11,13 @@ use ProductDataGenerator\Template_Registry;
 use ProductDataGenerator\Draft_Fields;
 use ProductDataGenerator\Drafts;
 use ProductDataGenerator\Settings;
+use ProductDataGenerator\Text_History;
 
 defined( 'ABSPATH' ) || exit;
 
 class Queue_Admin {
+    const RUNS_PER_PAGE = 10;
+
 
     /**
      * Initialize the queue admin
@@ -28,6 +31,7 @@ class Queue_Admin {
         add_action( 'wp_ajax_pdg_start_queue', [ __CLASS__, 'ajax_start_queue' ] );
         add_action( 'wp_ajax_pdg_pause_queue', [ __CLASS__, 'ajax_pause_queue' ] );
         add_action( 'wp_ajax_pdg_check_queue_lock', [ __CLASS__, 'ajax_check_queue_lock' ] );
+        add_action( 'wp_ajax_pdg_undo_run', [ __CLASS__, 'ajax_undo_run' ] );
         
         // Custom columns in list table
         add_filter( 'manage_pdg_queue_posts_columns', [ __CLASS__, 'custom_columns' ] );
@@ -403,6 +407,14 @@ class Queue_Admin {
                     <?php endforeach; ?>
                 </tbody>
             </table>
+
+            <?php if ( ! $draft_mode ) : ?>
+                <p class="pdg-replace-option">
+                    <label><input type="checkbox" name="pdg_replace_text" value="1" <?php checked( (bool) get_post_meta( $post->ID, '_pdg_replace_text', true ) ); ?>>
+                    <strong><?php esc_html_e( 'Replace existing text', 'product-data-generator' ); ?></strong></label><br>
+                    <span class="description"><?php esc_html_e( 'Warning: with this ticked, a run overwrites descriptions, short descriptions and SEO fields, including text written by hand. Left unticked, only empty fields are filled.', 'product-data-generator' ); ?></span>
+                </p>
+            <?php endif; ?>
         </div>
 
         <style>
@@ -699,6 +711,17 @@ class Queue_Admin {
                 <p><span class="spinner is-active" style="float: none; margin: 0;"></span> <?php esc_html_e( 'Loading preview...', 'product-data-generator' ); ?></p>
             </div>
 
+            <div id="pdg-start-message" class="notice notice-warning inline" role="alert" style="display: none;"><p></p></div>
+
+            <div id="pdg-confirm" role="group" aria-labelledby="pdg-confirm-title" tabindex="-1" style="display: none;">
+                <p><strong id="pdg-confirm-title"><?php esc_html_e( 'Start this run?', 'product-data-generator' ); ?></strong></p>
+                <ul></ul>
+                <p>
+                    <button type="button" class="button button-primary" id="pdg-confirm-start"><?php esc_html_e( 'Start now', 'product-data-generator' ); ?></button>
+                    <button type="button" class="button" id="pdg-confirm-cancel"><?php esc_html_e( 'Cancel', 'product-data-generator' ); ?></button>
+                </p>
+            </div>
+
             <div id="pdg-preview-content" style="display: none;">
                 <div class="pdg-preview-stats">
                     <div class="pdg-stat">
@@ -745,6 +768,7 @@ class Queue_Admin {
                     id="pdg-start-btn" 
                     class="button button-primary button-large"
                     data-queue-id="<?php echo esc_attr( $post->ID ); ?>"
+                    data-unsaved="<?php echo esc_attr( 'auto-draft' === $status ? '1' : '' ); ?>"
                     <?php disabled( ! $can_start ); ?>>
                     <?php esc_html_e( 'Start Queue', 'product-data-generator' ); ?>
                 </button>
@@ -761,7 +785,13 @@ class Queue_Admin {
 
             <?php if ( $is_processing ) : ?>
                 <div class="notice notice-info inline">
-                    <p><?php esc_html_e( 'This queue is currently processing. Check the Progress section below for details.', 'product-data-generator' ); ?></p>
+                    <p><?php esc_html_e( 'This queue is currently processing. Check the Progress section below for details. Changes to its settings are not saved until it finishes or is paused.', 'product-data-generator' ); ?></p>
+                </div>
+            <?php endif; ?>
+
+            <?php if ( 'pdg_failed' === $status ) : ?>
+                <div class="notice notice-error inline">
+                    <p><?php esc_html_e( 'This queue finished with failures. See Progress for the reasons.', 'product-data-generator' ); ?></p>
                 </div>
             <?php endif; ?>
 
@@ -838,6 +868,8 @@ class Queue_Admin {
                 text-align: center;
                 margin: 8px 0 0;
             }
+            #pdg-confirm { border: 1px solid #c3c4c7; border-left: 4px solid #dba617; background: #fff; padding: 0 12px; margin-bottom: 12px; }
+            #pdg-confirm ul { list-style: disc; padding-left: 18px; }
             .pdg-queue-actions {
                 display: flex;
                 flex-direction: column;
@@ -862,45 +894,30 @@ class Queue_Admin {
             return;
         }
 
-        $total = isset( $progress['total'] ) ? $progress['total'] : 0;
-        $completed = isset( $progress['completed'] ) ? $progress['completed'] : 0;
-        $failed = isset( $progress['failed'] ) ? $progress['failed'] : 0;
-        $skipped = isset( $progress['skipped'] ) ? $progress['skipped'] : 0;
+        $counts = self::counts( $progress );
         $current_product = isset( $progress['current_product_id'] ) ? $progress['current_product_id'] : 0;
-        $processed = $completed + $failed + $skipped;
-        $percentage = $total > 0 ? round( ( $processed / $total ) * 100 ) : 0;
 
         ?>
         <div class="pdg-queue-progress">
             <div class="pdg-progress-bar-wrapper">
                 <div class="pdg-progress-bar">
-                    <div class="pdg-progress-fill" style="width: <?php echo esc_attr( $percentage ); ?>%;"></div>
+                    <?php self::render_bar( $counts, '' ); ?>
                 </div>
-                <div class="pdg-progress-text">
-                    <?php 
-                    // translators: 1: completed count, 2: total count, 3: percentage
-                    printf( esc_html__( '%1$d of %2$d (%3$d%%)', 'product-data-generator' ), $processed, $total, $percentage ); 
-                    ?>
-                </div>
+                <div class="pdg-progress-text"><?php echo esc_html( self::summary( $counts ) ); ?></div>
             </div>
 
             <div class="pdg-progress-stats">
-                <div class="pdg-progress-stat">
-                    <span class="pdg-progress-stat-label"><?php esc_html_e( 'Completed:', 'product-data-generator' ); ?></span>
-                    <span class="pdg-progress-stat-value pdg-success"><?php echo esc_html( $completed ); ?></span>
-                </div>
-                <div class="pdg-progress-stat">
-                    <span class="pdg-progress-stat-label"><?php esc_html_e( 'Failed:', 'product-data-generator' ); ?></span>
-                    <span class="pdg-progress-stat-value pdg-error"><?php echo esc_html( $failed ); ?></span>
-                </div>
-                <div class="pdg-progress-stat">
-                    <span class="pdg-progress-stat-label"><?php esc_html_e( 'Skipped:', 'product-data-generator' ); ?></span>
-                    <span class="pdg-progress-stat-value"><?php echo esc_html( $skipped ); ?></span>
-                </div>
-                <div class="pdg-progress-stat">
-                    <span class="pdg-progress-stat-label"><?php esc_html_e( 'Remaining:', 'product-data-generator' ); ?></span>
-                    <span class="pdg-progress-stat-value"><?php echo esc_html( max( 0, $total - $processed ) ); ?></span>
-                </div>
+                <?php
+                $stats = [
+                    [ __( 'Completed:', 'product-data-generator' ), $counts['completed'], 'pdg-success' ],
+                    [ __( 'Failed:', 'product-data-generator' ), $counts['failed'], 'pdg-error' ],
+                    [ __( 'Skipped:', 'product-data-generator' ), $counts['skipped'], '' ],
+                    [ __( 'Remaining:', 'product-data-generator' ), max( 0, $counts['total'] - $counts['processed'] ), '' ],
+                ];
+                foreach ( $stats as list( $label, $value, $class ) ) {
+                    printf( '<div class="pdg-progress-stat"><span class="pdg-progress-stat-label">%s</span><span class="pdg-progress-stat-value %s">%d</span></div>', esc_html( $label ), esc_attr( $class ), (int) $value );
+                }
+                ?>
             </div>
 
             <?php if ( $current_product ) : 
@@ -916,6 +933,9 @@ class Queue_Admin {
             <?php 
                 endif;
             endif; 
+
+            self::render_results( $post->ID );
+            self::render_undo( $post );
             ?>
         </div>
 
@@ -923,25 +943,25 @@ class Queue_Admin {
             .pdg-queue-progress {
                 margin: -6px -12px -12px;
                 padding: 12px;
+                overflow-wrap: anywhere;
             }
             .pdg-progress-bar-wrapper {
                 margin-bottom: 16px;
             }
             .pdg-progress-bar {
+                display: flex;
                 height: 24px;
                 background: #f0f0f1;
                 border-radius: 4px;
                 overflow: hidden;
                 margin-bottom: 4px;
             }
-            .pdg-progress-fill {
-                height: 100%;
-                background: linear-gradient(90deg, #2271b1, #0a4b78);
-                transition: width 0.3s ease;
-            }
+            .pdg-progress-bar span { height: 100%; }
+            .pdg-progress-fill { background: #2271b1; }
+            .pdg-progress-fill-failed { background: #d63638; }
+            .pdg-progress-fill-skipped { background: #a7aaad; }
             .pdg-progress-text {
-                font-size: 12px;
-                color: #646970;
+                font-size: 13px;
                 text-align: center;
             }
             .pdg-progress-stats {
@@ -982,8 +1002,190 @@ class Queue_Admin {
             .pdg-current-product a {
                 text-decoration: none;
             }
+            .pdg-results h3, .pdg-undo h3 { margin: 16px 0 8px; font-size: 13px; }
         </style>
         <?php
+    }
+
+    private static function counts( array $progress ) {
+        $counts = [];
+        foreach ( [ 'total', 'completed', 'failed', 'skipped' ] as $key ) {
+            $counts[ $key ] = isset( $progress[ $key ] ) ? (int) $progress[ $key ] : 0;
+        }
+        $counts['processed'] = $counts['completed'] + $counts['failed'] + $counts['skipped'];
+        return $counts;
+    }
+
+    /** Failures are never counted as done. */
+    private static function summary( array $counts ) {
+        if ( $counts['failed'] && $counts['failed'] === $counts['total'] ) {
+            /* translators: 1: failed count, 2: total count */
+            return sprintf( __( '%1$d of %2$d failed', 'product-data-generator' ), $counts['failed'], $counts['total'] );
+        }
+        /* translators: 1: completed count, 2: total count */
+        $parts = [ sprintf( __( '%1$d of %2$d completed', 'product-data-generator' ), $counts['completed'], $counts['total'] ) ];
+        if ( $counts['failed'] ) {
+            /* translators: %d: failed count */
+            $parts[] = sprintf( __( '%d failed', 'product-data-generator' ), $counts['failed'] );
+        }
+        if ( $counts['skipped'] ) {
+            /* translators: %d: skipped count */
+            $parts[] = sprintf( __( '%d skipped', 'product-data-generator' ), $counts['skipped'] );
+        }
+        return implode( ', ', $parts );
+    }
+
+    private static function render_bar( array $counts, $suffix ) {
+        foreach ( [ 'completed' => 'pdg-progress-fill', 'failed' => 'pdg-progress-fill-failed', 'skipped' => 'pdg-progress-fill-skipped' ] as $key => $class ) {
+            if ( $counts[ $key ] && $counts['total'] ) {
+                printf( '<span class="%s%s" style="width: %s%%;"></span>', esc_attr( $class ), esc_attr( $suffix ), esc_attr( round( 100 * $counts[ $key ] / $counts['total'], 2 ) ) );
+            }
+        }
+    }
+
+    /** Failures, and every product whose text was kept, by name. */
+    private static function render_results( $queue_id ) {
+        $rows = [];
+        foreach ( (array) get_post_meta( $queue_id, '_pdg_results', true ) as $result ) {
+            if ( ! is_array( $result ) ) {
+                continue;
+            }
+            $failed = empty( $result['success'] );
+            $kept = $result['kept'] ?? [];
+            if ( $failed ) {
+                /* translators: 1: template ID, 2: error message */
+                $rows[ $result['product_id'] ]['failed'][] = sprintf( __( 'Failed (%1$s): %2$s', 'product-data-generator' ), $result['template_id'], $result['message'] );
+            }
+            foreach ( $kept as $label ) {
+                $rows[ $result['product_id'] ]['kept'][] = $label;
+            }
+        }
+        foreach ( (array) get_post_meta( $queue_id, '_pdg_kept', true ) as $product_id => $labels ) {
+            foreach ( (array) $labels as $label ) {
+                $rows[ $product_id ]['kept'][] = $label;
+            }
+        }
+        if ( ! $rows ) {
+            return;
+        }
+
+        echo '<div class="pdg-results"><h3>' . esc_html__( 'Failed and kept', 'product-data-generator' ) . '</h3><table class="widefat striped"><tbody>';
+        foreach ( array_slice( $rows, 0, 200, true ) as $product_id => $row ) {
+            $notes = array_map( 'esc_html', $row['failed'] ?? [] );
+            if ( ! empty( $row['failed'] ) ) {
+                $notes = array_map( static function( $note ) {
+                    return '<span class="pdg-progress-stat-value pdg-error" style="display:inline;font-size:13px;">' . $note . '</span>';
+                }, $notes );
+            }
+            if ( ! empty( $row['kept'] ) ) {
+                /* translators: %s: field names */
+                $notes[] = esc_html( sprintf( __( 'Kept existing text: %s', 'product-data-generator' ), implode( ', ', array_unique( $row['kept'] ) ) ) );
+            }
+            echo '<tr><td>' . self::product_link( $product_id ) . '</td><td>' . implode( '<br>', $notes ) . '</td></tr>';
+        }
+        echo '</tbody></table>';
+        if ( count( $rows ) > 200 ) {
+            /* translators: %d: number of products not listed */
+            echo '<p class="description">' . esc_html( sprintf( __( 'And %d more products.', 'product-data-generator' ), count( $rows ) - 200 ) ) . '</p>';
+        }
+        echo '</div>';
+    }
+
+    private static function product_link( $product_id ) {
+        $title = get_the_title( $product_id );
+        $title = esc_html( '' !== $title ? $title : '#' . (int) $product_id );
+        $url = get_edit_post_link( $product_id );
+        return $url ? '<a href="' . esc_url( $url ) . '">' . $title . '</a>' : $title;
+    }
+
+    private static function render_undo( $post ) {
+        $undone = Text_History::reports( $post->ID );
+        $format = get_option( 'date_format' ) . ' ' . get_option( 'time_format' );
+        $items = [];
+        $runs = array_reverse( Text_History::runs( $post->ID ), true );
+        $pages = max( 1, (int) ceil( count( $runs ) / self::RUNS_PER_PAGE ) );
+        $page = max( 1, min( $pages, isset( $_GET['pdg_runs_page'] ) ? (int) $_GET['pdg_runs_page'] : 1 ) );
+        foreach ( array_slice( $runs, ( $page - 1 ) * self::RUNS_PER_PAGE, self::RUNS_PER_PAGE, true ) as $token => $started ) {
+            $changed = Text_History::changed_products( $post->ID, $token );
+            $report = $undone[ $token ] ?? null;
+            if ( ! $changed && ! $report ) {
+                continue;
+            }
+            /* translators: 1: date and time, 2: number of products */
+            $item = '<p><strong>' . esc_html( sprintf( __( 'Run of %1$s', 'product-data-generator' ), date_i18n( $format, $started ) ) ) . '</strong> ';
+            if ( $changed ) {
+                /* translators: %d: number of products */
+                $item .= esc_html( $changed >= 500
+                    ? __( 'changed 500 or more products.', 'product-data-generator' )
+                    : sprintf( _n( 'changed %d product.', 'changed %d products.', $changed, 'product-data-generator' ), $changed ) );
+                if ( 'pdg_processing' !== $post->post_status ) {
+                    $item .= ' <button type="button" class="button pdg-undo-btn" data-queue-id="' . esc_attr( $post->ID ) . '" data-run="' . esc_attr( $token ) . '">' . esc_html__( 'Undo this run', 'product-data-generator' ) . '</button>';
+                }
+            }
+            $item .= '</p>';
+            // A refused attempt changed nothing, so it has nothing to report.
+            if ( $report && ( $report['restored'] || empty( $report['unfinished'] ) || array_filter( array_intersect_key( $report, array_flip( [ 'left', 'failed', 'denied', 'duplicate' ] ) ) ) ) ) {
+                /* translators: %d: number of fields */
+                $item .= '<p>' . esc_html( sprintf( _n( 'Undo restored %d field.', 'Undo restored %d fields.', $report['restored'], 'product-data-generator' ), $report['restored'] ) ) . '</p>';
+                $lists = [
+                    'left'   => __( 'Left alone because they were changed after the run:', 'product-data-generator' ),
+                    'failed' => __( 'Could not be restored. Choose Undo this run to try again:', 'product-data-generator' ),
+                    'denied' => __( 'Not restored because you cannot edit these products. Their history is kept:', 'product-data-generator' ),
+                    'duplicate' => __( 'Not restored because the field is stored more than once on the product. Remove the duplicate, then choose Undo this run again:', 'product-data-generator' ),
+                ];
+                foreach ( $lists as $key => $heading ) {
+                    if ( empty( $report[ $key ] ) ) {
+                        continue;
+                    }
+                    $item .= '<p>' . esc_html( $heading ) . '</p><ul class="ul-disc">';
+                    foreach ( $report[ $key ] as $row ) {
+                        $item .= '<li>' . self::product_link( $row['product_id'] ) . ': ' . esc_html( $row['field'] ) . '</li>';
+                    }
+                    $item .= '</ul>';
+                }
+            }
+            $items[] = $item;
+        }
+        if ( $pages > 1 ) {
+            $links = [];
+            if ( $page > 1 ) {
+                $links[] = '<a href="' . esc_url( add_query_arg( 'pdg_runs_page', $page - 1 ) ) . '">' . esc_html__( 'Newer runs', 'product-data-generator' ) . '</a>';
+            }
+            if ( $page < $pages ) {
+                $links[] = '<a href="' . esc_url( add_query_arg( 'pdg_runs_page', $page + 1 ) ) . '">' . esc_html__( 'Older runs', 'product-data-generator' ) . '</a>';
+            }
+            $items[] = '<p>' . implode( ' | ', $links ) . '</p>';
+        }
+        if ( $items ) {
+            /* translators: %d: number of days */
+            $kept_for = sprintf( _n( 'Undo history is kept for %d day.', 'Undo history is kept for %d days.', Text_History::days(), 'product-data-generator' ), Text_History::days() );
+            echo '<div class="pdg-undo"><h3>' . esc_html__( 'Undo', 'product-data-generator' ) . '</h3><p class="description">' . esc_html__( 'Restores descriptions, short descriptions and SEO fields that nobody has edited since the run. Custom steps, images and status changes are not undone.', 'product-data-generator' ) . ' ' . esc_html( $kept_for ) . '</p>' . implode( '', $items ) . '</div>';
+        }
+    }
+
+    /**
+     * AJAX handler for undoing a run, some products at a time.
+     */
+    public static function ajax_undo_run() {
+        check_ajax_referer( 'pdg_queue_nonce', 'nonce' );
+
+        $queue_id = isset( $_POST['queue_id'] ) ? intval( $_POST['queue_id'] ) : 0;
+        $token = isset( $_POST['run'] ) ? sanitize_text_field( wp_unslash( $_POST['run'] ) ) : '';
+
+        if ( ! current_user_can( 'manage_woocommerce' ) || 'pdg_queue' !== get_post_type( $queue_id ) || ! isset( Text_History::runs( $queue_id )[ $token ] ) ) {
+            wp_send_json_error( [ 'message' => __( 'Invalid queue or permissions.', 'product-data-generator' ) ] );
+        }
+
+        $after = isset( $_POST['after'] ) ? (string) absint( $_POST['after'] ) : '0';
+        $result = Text_History::undo( $queue_id, $token, 50, '0' === $after ? '' : $after );
+        if ( is_wp_error( $result ) ) {
+            wp_send_json_error( [ 'message' => $result->get_error_message(), 'code' => $result->get_error_code() ] );
+        }
+
+        if ( $result['busy'] && '' === $result['next'] ) {
+            wp_send_json_error( [ 'message' => __( 'Some products were being saved. Choose Undo again to finish.', 'product-data-generator' ) ] );
+        }
+        wp_send_json_success( [ 'next' => $result['next'] ] );
     }
 
     /**
@@ -1014,6 +1216,8 @@ class Queue_Admin {
         if ( isset( $_POST['pdg_picks'] ) ) {
             Product_Picks::save( $post_id, wp_unslash( $_POST['pdg_picks'] ) );
         }
+
+        update_post_meta( $post_id, '_pdg_replace_text', isset( $_POST['pdg_replace_text'] ) );
 
         // Save template config
         if ( isset( $_POST['pdg_templates'] ) && is_array( $_POST['pdg_templates'] ) ) {
@@ -1123,10 +1327,11 @@ class Queue_Admin {
             ] );
         }
 
-        $result = Queue_Processor::start_queue( $queue_id );
+        $fingerprint = isset( $_POST['fingerprint'] ) ? sanitize_text_field( wp_unslash( $_POST['fingerprint'] ) ) : '';
+        $result = Queue_Processor::start_queue( $queue_id, $fingerprint );
 
         if ( is_wp_error( $result ) ) {
-            wp_send_json_error( [ 'message' => $result->get_error_message() ] );
+            wp_send_json_error( [ 'message' => $result->get_error_message(), 'code' => $result->get_error_code() ] );
         }
 
         wp_send_json_success( [ 
@@ -1214,7 +1419,10 @@ class Queue_Admin {
                 'startError'      => __( 'Failed to start queue', 'product-data-generator' ),
                 'pauseError'      => __( 'Failed to pause queue', 'product-data-generator' ),
                 'noTemplates'     => __( 'Please select at least one template.', 'product-data-generator' ),
-                'confirmStart'    => __( 'Are you sure you want to start this queue?', 'product-data-generator' ),
+                'unsaved'         => __( 'Save the queue first. Start uses the saved settings, and this screen has changes that are not saved.', 'product-data-generator' ),
+                'undoError'       => __( 'Undo failed', 'product-data-generator' ),
+                'confirmUndo'     => __( 'Put back the previous text for this run? Text edited since the run is left alone. Custom steps, images and status changes are not undone.', 'product-data-generator' ),
+                'undoing'         => __( 'Undoing…', 'product-data-generator' ),
                 'confirmPause'    => __( 'Are you sure you want to pause this queue?', 'product-data-generator' ),
             ],
         ] );
@@ -1248,24 +1456,14 @@ class Queue_Admin {
                 $progress = get_post_meta( $post_id, '_pdg_progress', true );
                 
                 if ( is_array( $progress ) && ! empty( $progress ) ) {
-                    $total = isset( $progress['total'] ) ? $progress['total'] : 0;
-                    $completed = isset( $progress['completed'] ) ? $progress['completed'] : 0;
-                    $failed = isset( $progress['failed'] ) ? $progress['failed'] : 0;
-                    $skipped = isset( $progress['skipped'] ) ? $progress['skipped'] : 0;
-                    $processed = $completed + $failed + $skipped;
-                    $percentage = $total > 0 ? round( ( $processed / $total ) * 100 ) : 0;
-                    
-                    echo '<div class="pdg-progress-mini">';
-                    echo '<div class="pdg-progress-bar-mini">';
-                    echo '<div class="pdg-progress-fill-mini" style="width: ' . esc_attr( $percentage ) . '%;"></div>';
-                    echo '</div>';
-                    echo '<span class="pdg-progress-text-mini">' . esc_html( $processed . '/' . $total ) . '</span>';
-                    echo '</div>';
+                    $counts = self::counts( $progress );
+                    echo '<div class="pdg-progress-mini"><div class="pdg-progress-bar-mini">';
+                    self::render_bar( $counts, '-mini' );
+                    echo '</div><span class="pdg-progress-text-mini">' . esc_html( self::summary( $counts ) ) . '</span></div>';
                 } else {
                     echo '<span class="pdg-progress-text-mini">—</span>';
                 }
                 break;
-
             case 'pdg_products':
                 $preview = get_post_meta( $post_id, '_pdg_preview_cache', true );
                 

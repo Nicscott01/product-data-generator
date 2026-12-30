@@ -10,6 +10,8 @@
 }
 
 .pdg-progress-bar-mini {
+    display: flex;
+    flex: none;
     width: 80px;
     height: 12px;
     background: #f0f0f1;
@@ -17,16 +19,17 @@
     overflow: hidden;
 }
 
-.pdg-progress-fill-mini {
+.pdg-progress-bar-mini span {
     height: 100%;
-    background: linear-gradient(90deg, #2271b1, #0a4b78);
-    transition: width 0.3s ease;
 }
+
+.pdg-progress-fill-mini { background: #2271b1; }
+.pdg-progress-fill-failed-mini { background: #d63638; }
+.pdg-progress-fill-skipped-mini { background: #a7aaad; }
 
 .pdg-progress-text-mini {
     font-size: 12px;
     color: #646970;
-    white-space: nowrap;
 }
 
 /* Post status badges */
@@ -52,7 +55,7 @@
 
 /* Column widths */
 .post-type-pdg_queue .column-pdg_progress {
-    width: 140px;
+    width: 220px;
 }
 
 .post-type-pdg_queue .column-pdg_products {
