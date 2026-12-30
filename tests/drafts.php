@@ -102,7 +102,7 @@ try {
         'post_status' => 'pdg_pending',
         'post_title' => 'Draft queue fixture',
         'meta_input' => [
-            '_pdg_query_args' => "['post__in' => [$product_id]]",
+            '_pdg_product_picks' => [ 'ids' => [ $product_id ] ],
             '_pdg_template_config' => [ 'product_short_description' => [ 'enabled' => true, 'skip_if_generated' => true ] ],
             '_pdg_task_options' => [ 'fetch_data' => true, 'replace_image' => true, 'generate_content' => true ],
             '_pdg_post_actions' => [ 'change_post_status' => [ 'enabled' => true, 'status' => 'draft' ] ],

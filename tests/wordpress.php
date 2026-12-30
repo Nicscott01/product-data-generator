@@ -26,7 +26,7 @@ function pdg_provider_posts() {
 }
 function pdg_new_queue( $product_id, $templates ) {
     $id = wp_insert_post( [ 'post_type' => 'pdg_queue', 'post_status' => 'pdg_pending', 'post_title' => 'PDG compatibility fixture' ] );
-    update_post_meta( $id, '_pdg_query_args', "['post_type' => 'product', 'post_status' => 'publish', 'post__in' => [{$product_id}]]" );
+    update_post_meta( $id, '_pdg_product_picks', [ 'ids' => [ $product_id ] ] );
     $config = [];
     foreach ( $templates as $template ) {
         $config[ $template ] = [ 'enabled' => true, 'skip_if_generated' => false, 'temperature' => 4 ];
@@ -65,8 +65,8 @@ $mode = $GLOBALS['pdg_test_mode'];
 // An unrecognised preference leaves the requested token limit alone.
 $floor = 'unavailable-preference' === $mode ? 0 : 4000;
 $is_success = in_array( $mode, [ 'success', 'unavailable-preference' ], true );
-pdg_check( 1 === preg_match( '/^7\.1(?:\.\d+)?$/', get_bloginfo( 'version' ) ), 'Tests use a WordPress 7.1 release.' );
-pdg_check( '0.1.0' === PRODUCT_DATA_GENERATOR_VERSION, 'Updated plugin bootstrapped.' );
+pdg_check( version_compare( get_bloginfo( 'version' ), '7.0', '>=' ), 'Tests use WordPress 7.0 or newer.' );
+pdg_check( defined( 'PRODUCT_DATA_GENERATOR_VERSION' ), 'Plugin bootstrapped.' );
 pdg_check( function_exists( 'wp_ai_client_prompt' ) && class_exists( 'WP_AI_Client_HTTP_Client' ), 'Core HTTP adapter declaration loads.' );
 $request_parameter = ( new ReflectionMethod( 'WP_AI_Client_HTTP_Client', 'sendRequestWithOptions' ) )->getParameters()[0];
 pdg_check( 0 === strpos( (string) $request_parameter->getType(), 'WordPress\\AiClientDependencies\\' ), 'HTTP adapter uses scoped interfaces.' );

@@ -31,10 +31,9 @@ A complete bulk generation queue system for the Product Data Generator plugin th
 
 ### 2. Admin Interface (4 Metaboxes)
 
-**Query Builder:**
-- Simple textarea for WP_Query args
-- PHP array format with syntax examples
-- Auto-adds `post_type => 'product'`
+**Product fields:**
+- Status, category, specific products, stock, custom field equals, limit
+- An empty pick selects nothing (see QUEUE_SYSTEM.md)
 
 **Generation Settings:**
 - Table view of all registered templates
@@ -139,7 +138,8 @@ do_action( 'product_data_generator_item_processed', $queue_id, $product_id, $tem
 ## Database Schema
 
 ### Queue Post Meta
-- `_pdg_query_args` - WP_Query args as string
+- `_pdg_product_picks` - Product fields (array)
+- `_pdg_query_args` - Text from earlier releases, never used
 - `_pdg_template_config` - Array of template settings
 - `_pdg_batch_size` - Batch size (int)
 - `_pdg_delay` - Delay in seconds (int)
@@ -156,7 +156,7 @@ do_action( 'product_data_generator_item_processed', $queue_id, $product_id, $tem
 
 - All AJAX handlers verify nonces
 - Capability checks: `manage_woocommerce`
-- Query args evaluated in controlled context
+- Products are picked from fixed fields
 - Template/product validation before processing
 
 ## Performance
@@ -187,7 +187,7 @@ do_action( 'product_data_generator_item_processed', $queue_id, $product_id, $tem
 ## Testing Checklist
 
 - [ ] Create new queue appears under Products menu
-- [ ] Query builder accepts valid PHP arrays
+- [ ] Each product field picks the expected products
 - [ ] Template checkboxes enable/disable fields
 - [ ] Preview shows correct counts with skip logic
 - [ ] Start button disabled when another queue is processing

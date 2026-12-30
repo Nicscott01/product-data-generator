@@ -10,6 +10,7 @@
 namespace ProductDataGenerator\Queue;
 
 use ProductDataGenerator\AI_Client_Adapter;
+use ProductDataGenerator\Auto_Save_Handler;
 use ProductDataGenerator\Draft_Fields;
 use ProductDataGenerator\Draft_Store;
 use ProductDataGenerator\Drafts;
@@ -65,9 +66,7 @@ class Queue_Processor {
             return new \WP_Error( 'invalid_queue', __( 'Invalid queue ID.', 'product-data-generator' ) );
         }
 
-        // Get query args
-        $query_args_str = get_post_meta( $queue_id, '_pdg_query_args', true );
-        $query_args = self::parse_query_args( $query_args_str );
+        $query_args = Product_Picks::query_args( $queue_id );
         
         if ( is_wp_error( $query_args ) ) {
             return $query_args;
@@ -115,7 +114,7 @@ class Queue_Processor {
         }
 
         if ( ! $found_products ) {
-            return new \WP_Error( 'no_products', __( 'No products found matching the query.', 'product-data-generator' ) );
+            return new \WP_Error( 'no_products', __( 'No products match these picks.', 'product-data-generator' ) );
         }
 
         // Cache preview for later use
@@ -163,8 +162,7 @@ class Queue_Processor {
         }
 
         // Get and validate configuration
-        $query_args_str = get_post_meta( $queue_id, '_pdg_query_args', true );
-        $query_args = self::parse_query_args( $query_args_str );
+        $query_args = Product_Picks::query_args( $queue_id );
         
         if ( is_wp_error( $query_args ) ) {
             return $query_args;
@@ -200,7 +198,7 @@ class Queue_Processor {
         }
 
         if ( ! $found_products ) {
-            return new \WP_Error( 'no_products', __( 'No products found matching the query.', 'product-data-generator' ) );
+            return new \WP_Error( 'no_products', __( 'No products match these picks.', 'product-data-generator' ) );
         }
 
         if ( empty( $work_items ) ) {
@@ -252,7 +250,7 @@ class Queue_Processor {
 
     /** Share selection between Preview and Start, counting only eligible products toward a cap. */
     private static function select_products( array $args, array $templates, $draft_mode, &$found_products, &$held ) {
-        $cap = self::product_cap( $args );
+        $cap = max( 0, (int) $args['posts_per_page'] );
         $selected = 0;
         foreach ( self::candidate_products( $args, $cap ) as $product_id ) {
             $found_products = true;
@@ -267,67 +265,20 @@ class Queue_Processor {
         }
     }
 
-    /** Use WordPress's page-size overrides when they apply to the configured query. */
-    private static function product_cap( array $args ) {
-        if ( ! empty( $args['nopaging'] ) ) {
-            return -1;
-        }
-        if ( ! empty( $args['posts_per_archive_page'] ) ) {
-            $query = new \WP_Query();
-            $query->parse_query( $args );
-            if ( $query->is_archive() || $query->is_search() ) {
-                return (int) $args['posts_per_archive_page'];
-            }
-        }
-        return (int) ( ! empty( $args['showposts'] ) ? $args['showposts'] : $args['posts_per_page'] );
-    }
-
     /** Read past ineligible products without loading the entire ordered candidate set. */
     private static function candidate_products( array $args, $cap ) {
         $args['fields'] = 'ids';
-        if ( $cap <= 0 ) {
+        if ( ! $cap ) {
             yield from get_posts( $args );
             return;
         }
 
-        $offset = isset( $args['offset'] ) && is_numeric( $args['offset'] )
-            ? absint( $args['offset'] )
-            : max( 0, (int) ( $args['paged'] ?? 1 ) - 1 ) * $cap;
-        if ( ! empty( $args['include'] ) ) {
-            $args['post__in'] = wp_parse_id_list( $args['include'] );
-            unset( $args['include'], $args['exclude'] );
-        }
-        unset( $args['showposts'], $args['posts_per_archive_page'] );
-
-        $orderby = array_key_exists( 'orderby', $args ) ? $args['orderby'] : 'date';
-        $order = $args['order'] ?? 'DESC';
-        $order_keys = is_array( $orderby ) ? array_keys( $orderby ) : explode( ' ', urldecode( (string) $orderby ) );
-        $native_order = 'relevance' === $orderby || ( ! empty( $args['s'] ) && empty( $orderby ) );
-        foreach ( $order_keys as $key ) {
-            $native_order = $native_order || 0 === stripos( $key, 'rand' );
-        }
-        if ( $native_order ) {
-            // Keep WordPress search relevance and avoid reshuffling random results between pages.
-            $args['posts_per_page'] = -1;
-            yield from array_slice( get_posts( $args ), $offset );
-            return;
-        }
-
-        if ( ! is_array( $orderby ) ) {
-            // WordPress orders these by the position in the configured list.
-            if ( in_array( $orderby, [ 'post__in', 'post_name__in', 'post_parent__in' ], true ) ) {
-                $order = 'ASC';
-            }
-            $orderby = array_fill_keys( '' === $orderby || null === $orderby ? [ 'date' ] : $order_keys, $order );
-        }
-        $args['orderby'] = $orderby + [ 'ID' => $order ];
         $args['posts_per_page'] = 50;
-        $args['nopaging'] = false;
+        $args['offset'] = 0;
         do {
-            $args['offset'] = $offset;
             $ids = get_posts( $args );
             yield from $ids;
-            $offset += count( $ids );
+            $args['offset'] += count( $ids );
         } while ( count( $ids ) === $args['posts_per_page'] );
     }
 
@@ -422,6 +373,15 @@ class Queue_Processor {
         return true;
     }
 
+    /** Pause a run that was started before its queue needed new product picks. */
+    private static function stop_if_unpicked( $queue_id ) {
+        if ( ! Product_Picks::needs_repick( $queue_id ) ) {
+            return false;
+        }
+        self::pause_queue( $queue_id );
+        return true;
+    }
+
     /**
      * Schedule next batch of work
      *
@@ -452,6 +412,9 @@ class Queue_Processor {
         
         if ( ! $queue || $queue->post_status !== 'pdg_processing' ) {
             return; // Queue was paused or deleted
+        }
+        if ( self::stop_if_unpicked( $queue_id ) ) {
+            return;
         }
 
         $work_items = get_post_meta( $queue_id, '_pdg_work_items', true );
@@ -509,6 +472,9 @@ class Queue_Processor {
         
         if ( ! $queue || $queue->post_status !== 'pdg_processing' ) {
             return; // Queue was paused or deleted
+        }
+        if ( self::stop_if_unpicked( $queue_id ) ) {
+            return;
         }
         $run_token = (string) get_post_meta( $queue_id, '_pdg_run_token', true );
         if ( null !== $draft_run_token && $draft_run_token !== $run_token ) {
@@ -648,13 +614,7 @@ class Queue_Processor {
                 return;
             }
 
-            // Update generation timestamp
-            $generation_meta = get_post_meta( $product_id, '_pdg_generations', true );
-            if ( ! is_array( $generation_meta ) ) {
-                $generation_meta = [];
-            }
-            $generation_meta[ $template_id ] = current_time( 'timestamp' );
-            update_post_meta( $product_id, '_pdg_generations', $generation_meta );
+            Auto_Save_Handler::record_generated( $product_id, $template_id );
 
             // Fire action hook for custom handling
             do_action( 'product_data_generator_content_generated', $result, $template_id, $product_id );
@@ -857,6 +817,9 @@ class Queue_Processor {
         $queue = get_post( $queue_id );
 
         if ( ! $queue || $queue->post_status !== 'pdg_processing' ) {
+            return;
+        }
+        if ( self::stop_if_unpicked( $queue_id ) ) {
             return;
         }
 
@@ -1411,41 +1374,5 @@ class Queue_Processor {
         do_action( 'product_data_generator_queue_post_actions_completed', $queue_id, $product_id, $post_actions );
 
         return true;
-    }
-
-    /**
-     * Parse query args string into array
-     *
-     * @param string $query_args_str Query args as string
-     * @return array|\WP_Error Parsed args or error
-     */
-    private static function parse_query_args( $query_args_str ) {
-        if ( empty( $query_args_str ) ) {
-            return new \WP_Error( 'empty_query', __( 'Query arguments are empty.', 'product-data-generator' ) );
-        }
-
-        // Try to evaluate the array
-        $query_args = null;
-        
-        // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
-        @eval( '$query_args = ' . $query_args_str . ';' );
-
-        if ( ! is_array( $query_args ) ) {
-            return new \WP_Error( 'invalid_query', __( 'Invalid query arguments. Must be a valid PHP array.', 'product-data-generator' ) );
-        }
-
-        // Ensure it's a product query
-        $query_args['post_type'] = 'product';
-
-        // Ensure we get some results
-        if ( ! isset( $query_args['posts_per_page'] ) ) {
-            $query_args['posts_per_page'] = -1;
-        }
-
-        if ( ! isset( $query_args['post_status'] ) ) {
-            $query_args['post_status'] = 'publish';
-        }
-
-        return $query_args;
     }
 }

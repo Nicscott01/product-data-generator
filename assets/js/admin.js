@@ -59,6 +59,14 @@
                             $status.addClass('success').text(message);
                             return;
                         }
+                        if (response.data.needs_apply) {
+                            // Built-in fields: nothing is saved until Apply.
+                            $status.addClass('success').text(pdgAdmin.i18n.success);
+                            $resultContent.val(response.data.content);
+                            $item.data('needs-apply', true);
+                            $result.slideDown();
+                            return;
+                        }
                         // Check if this is an auto-apply template (custom templates that handle their own saving)
                         const autoApplyTemplates = pdgAdmin.autoApplyTemplates || [];
                         
@@ -80,15 +88,7 @@
                             // For manual templates (description, short description, etc), show preview
                             $status.addClass('success').text(pdgAdmin.i18n.success);
                             
-                            // Update last generated time
-                            const $lastGenerated = $item.find('.pdg-last-generated');
-                            if ($lastGenerated.length) {
-                                $lastGenerated.text('Generated just now');
-                            } else {
-                                $item.find('.pdg-template-header').append(
-                                    '<span class="pdg-last-generated">Generated just now</span>'
-                                );
-                            }
+                            markGenerated($item);
                             
                             // Show result for manual application
                             $resultContent.val(response.data.content);
@@ -139,6 +139,12 @@
             const $button = $(this);
             const $item = $button.closest('.pdg-template-item');
             const templateId = $item.data('template-id');
+
+            if ($item.data('needs-apply')) {
+                applyBuiltIn($button, $item, templateId);
+                return;
+            }
+
             const content = $item.data('generated-content');
 
             if (!content) {
@@ -146,47 +152,75 @@
                 return;
             }
 
-            // Apply content based on template ID
-            if (templateId === 'product_description') {
-                // Check if user wants to replace existing content
-                const currentContent = getEditorContent('content');
-                if (currentContent && currentContent.trim() !== '') {
-                    if (!confirm(pdgAdmin.i18n.confirmApply)) {
-                        return;
-                    }
-                }
-                setEditorContent('content', content);
-                showNotice('Product description updated!', 'success');
-                
-            } else if (templateId === 'product_short_description') {
-                const currentContent = getEditorContent('excerpt');
-                if (currentContent && currentContent.trim() !== '') {
-                    if (!confirm(pdgAdmin.i18n.confirmApply)) {
-                        return;
-                    }
-                }
-                setEditorContent('excerpt', content);
-                showNotice('Short description updated!', 'success');
-                
-            } else if (templateId === 'product_seo') {
-                // Handle SEO meta (if Yoast or RankMath is installed)
-                handleSEOContent(content);
-                
+            // For custom templates, try to find a matching field or fire custom event
+            if (applyCustomTemplateContent(templateId, content)) {
+                showNotice('Content applied successfully!', 'success');
             } else {
-                // For custom templates, try to find a matching field or fire custom event
-                const applied = applyCustomTemplateContent(templateId, content);
-                if (applied) {
-                    showNotice('Content applied successfully!', 'success');
-                } else {
-                    // Copy to clipboard as fallback
-                    copyToClipboard(content);
-                    showNotice('Content copied to clipboard!', 'info');
-                }
+                // Copy to clipboard as fallback
+                copyToClipboard(content);
+                showNotice('Content copied to clipboard!', 'info');
             }
 
             // Hide result area
             $item.find('.pdg-result').slideUp();
         });
+
+        /**
+         * Save one built-in field, then show the saved value in the editor
+         */
+        function applyBuiltIn($button, $item, templateId) {
+            const editorId = { product_description: 'content', product_short_description: 'excerpt' }[templateId];
+            if (editorId && String(getEditorContent(editorId) || '').trim() !== '' && !confirm(pdgAdmin.i18n.confirmApply)) {
+                return;
+            }
+
+            const $status = $item.find('.pdg-status');
+            const fail = function(message) {
+                $status.removeClass('success').addClass('error').text(message || pdgAdmin.i18n.applyError);
+            };
+
+            $button.prop('disabled', true);
+            $.ajax({
+                url: pdgAdmin.ajaxUrl,
+                type: 'POST',
+                data: {
+                    action: 'pdg_apply_content',
+                    nonce: pdgAdmin.nonce,
+                    product_id: $item.find('.pdg-generate-btn').data('product-id'),
+                    template_id: templateId,
+                    content: $item.find('.pdg-result-content').val()
+                },
+                success: function(response) {
+                    if (!response.success) {
+                        fail(response.data && response.data.message);
+                        return;
+                    }
+                    if (editorId) {
+                        setEditorContent(editorId, response.data.content);
+                    } else {
+                        setSeoFields(response.data.seo, response.data.meta_keys);
+                    }
+                    markGenerated($item);
+                    $status.removeClass('error').addClass('success').text(pdgAdmin.i18n.applied);
+                    $item.find('.pdg-result').slideUp();
+                },
+                error: function() {
+                    fail();
+                },
+                complete: function() {
+                    $button.prop('disabled', false);
+                }
+            });
+        }
+
+        function markGenerated($item) {
+            const $lastGenerated = $item.find('.pdg-last-generated');
+            if ($lastGenerated.length) {
+                $lastGenerated.text('Generated just now');
+            } else {
+                $item.find('.pdg-template-header').append('<span class="pdg-last-generated">Generated just now</span>');
+            }
+        }
 
         /**
          * Handle Cancel button clicks
@@ -217,68 +251,49 @@
         }
 
         /**
-         * Set content in editor (TinyMCE or Block Editor)
+         * Show saved content in the classic editor (both tabs) or the block editor
          */
         function setEditorContent(editorId, content) {
-            // Try TinyMCE first
+            const autop = window.switchEditors && window.switchEditors.wpautop;
             if (typeof tinymce !== 'undefined' && tinymce.get(editorId)) {
-                tinymce.get(editorId).setContent(content);
-                return true;
-            }
-            
-            // Try Block Editor
-            if (editorId === 'content' && typeof wp !== 'undefined' && wp.data && wp.data.dispatch('core/editor')) {
+                tinymce.get(editorId).setContent(autop ? autop(content) : content);
+            } else if (editorId === 'content' && window.wp && wp.data && wp.data.dispatch('core/editor')) {
                 wp.data.dispatch('core/editor').editPost({ content: content });
-                return true;
+                return;
             }
-            
-            // Fallback to textarea
             $('#' + editorId).val(content);
-            return true;
         }
 
         /**
-         * Handle SEO content (Yoast/RankMath)
+         * Put saved SEO values into the SEO plugin's screen, so Update does not bring old ones back
          */
-        function handleSEOContent(content) {
-            try {
-                const seoData = JSON.parse(content);
-                
-                // Try Yoast SEO
-                if (typeof YoastSEO !== 'undefined') {
-                    if (seoData.meta_title) {
-                        $('#yoast_wpseo_title').val(seoData.meta_title);
-                    }
-                    if (seoData.meta_description) {
-                        $('#yoast_wpseo_metadesc').val(seoData.meta_description);
-                    }
-                    showNotice('SEO data applied!', 'success');
-                    return true;
+        function setSeoFields(seo, metaKeys) {
+            const yoast = window.wp && wp.data && wp.data.dispatch('yoast-seo/editor');
+            if (yoast) {
+                if (yoast.updateData) {
+                    yoast.updateData({ title: seo.meta_title, description: seo.meta_description });
                 }
-                
-                // Try RankMath
-                if (typeof rankMath !== 'undefined') {
-                    if (seoData.meta_title) {
-                        $('#rank_math_title').val(seoData.meta_title);
-                    }
-                    if (seoData.meta_description) {
-                        $('#rank_math_description').val(seoData.meta_description);
-                    }
-                    showNotice('SEO data applied!', 'success');
-                    return true;
+                if (yoast.setFocusKeyword) {
+                    yoast.setFocusKeyword(seo.focus_keyword);
                 }
-                
-                // No SEO plugin found
-                copyToClipboard(content);
-                showNotice('SEO plugin not found. Content copied to clipboard.', 'info');
-                return false;
-                
-            } catch (e) {
-                console.error('Error parsing SEO content:', e);
-                copyToClipboard(content);
-                showNotice('Error applying SEO data. Content copied to clipboard.', 'warning');
-                return false;
             }
+            const rank = window.wp && wp.data && wp.data.dispatch('rank-math');
+            if (rank && rank.updateTitle) {
+                rank.updateTitle(seo.meta_title);
+                rank.updateDescription(seo.meta_description);
+                rank.updateKeywords(seo.focus_keyword);
+            }
+            Object.keys(metaKeys).forEach(function(field) {
+                const key = metaKeys[field];
+                // Yoast's hidden inputs post on Update.
+                $('#' + key.replace(/^_/, '')).val(seo[field]);
+                // So does the Custom Fields box, even when it is hidden.
+                $('#the-list input[name$="[key]"]').filter(function() {
+                    return this.value === key;
+                }).each(function() {
+                    $('[name="' + this.name.replace('[key]', '[value]') + '"]').val(seo[field]);
+                });
+            });
         }
 
         /**
